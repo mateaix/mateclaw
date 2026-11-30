@@ -18,6 +18,10 @@ public class SkillEntity {
     @TableId(type = IdType.ASSIGN_ID)
     private Long id;
 
+    /** User-controlled protection, independent of authorship and pinning. */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private Boolean locked;
+
     /** 技能名称 — immutable slug, used as primary identifier */
     private String name;
 

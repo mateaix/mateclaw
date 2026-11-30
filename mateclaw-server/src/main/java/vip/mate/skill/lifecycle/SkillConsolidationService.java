@@ -64,6 +64,11 @@ public class SkillConsolidationService {
     private final SkillRuntimeService runtimeService;
     private final AgentBindingService agentBindingService;
 
+    private vip.mate.skill.service.SkillEvolutionPolicy evolutionPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setEvolutionPolicy(vip.mate.skill.service.SkillEvolutionPolicy policy) { this.evolutionPolicy = policy; }
+
     /**
      * Run a consolidation pass over the given candidate skills, recording
      * outcomes into the sweep report. No-op when consolidation is disabled or
@@ -144,6 +149,13 @@ public class SkillConsolidationService {
         }
         SkillEntity existingUmbrella = skillService.findByName(umbrellaName, workspaceId);
         boolean willCreate = existingUmbrella == null;
+        if (existingUmbrella != null) {
+            String denied = vip.mate.skill.service.SkillEvolutionPolicy.denial(existingUmbrella, workspaceId, true);
+            if (denied != null) {
+                log.info("[SkillConsolidate] Skipping '{}': {}", umbrellaName, denied);
+                return false;
+            }
+        }
         Path previousWorkspace = workspaceManager.resolveEffectivePath(umbrellaName, null, workspaceId);
         String previousWorkspaceContent = readWorkspaceContent(previousWorkspace);
         // A real merge must touch at least two distinct skills: a brand-new
@@ -240,10 +252,11 @@ public class SkillConsolidationService {
         if (planned == null || planned.getId() == null) {
             throw new IllegalStateException("Consolidation victim is no longer available");
         }
-        SkillEntity fresh = skillService.getSkill(planned.getId());
+        SkillEntity fresh = evolutionPolicy == null ? skillService.getSkill(planned.getId())
+                : evolutionPolicy.executeProtected(planned.getId(), workspaceId, true, entity -> entity);
         boolean wrongWorkspace = fresh == null || !workspaceId.equals(fresh.getWorkspaceId());
-        boolean noLongerManaged = "AGENT_CREATED".equals(properties.getScope())
-                && (fresh == null || !SkillOrigin.curatorManagedCodes().contains(fresh.getOrigin()));
+        boolean noLongerManaged = fresh == null || fresh.getOrigin() == null
+                || !SkillOrigin.curatorManagedCodes().contains(fresh.getOrigin());
         if (wrongWorkspace || noLongerManaged || lifecycleService.isExempt(fresh)
                 || "archived".equals(fresh.getLifecycleState())
                 || !agentBindingService.enabledAgentsBoundToSkill(fresh.getId()).isEmpty()) {

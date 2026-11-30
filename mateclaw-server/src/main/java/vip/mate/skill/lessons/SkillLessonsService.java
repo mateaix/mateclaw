@@ -32,11 +32,28 @@ public class SkillLessonsService {
     // Bounded JVM locks serialize append, cap, withdrawal and clear for the same file.
     private final Object[] locks = java.util.stream.IntStream.range(0, 64).mapToObj(i -> new Object()).toArray();
 
+    private vip.mate.skill.service.SkillEvolutionPolicy evolutionPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setEvolutionPolicy(vip.mate.skill.service.SkillEvolutionPolicy policy) { this.evolutionPolicy = policy; }
+
     public record LessonEntry(String id, String heading, String content, boolean deletable) {}
     private record Section(int start, int end, String id, String heading, String content) {}
 
     public String recordLesson(ResolvedSkill resolved, Long agentId, String conversationId, String content, int maxEntries) {
         if (resolved == null || resolved.getName() == null || content == null || content.isBlank()) return null;
+        if (evolutionPolicy == null) return recordLessonUnprotected(resolved, agentId, conversationId, content, maxEntries);
+        try {
+            return evolutionPolicy.executeLessonWrite(resolved.getName(), resolved.getWorkspaceId(),
+                    fresh -> recordLessonUnprotected(resolved, agentId, conversationId, content, maxEntries));
+        } catch (vip.mate.skill.service.SkillEvolutionPolicy.Denied denied) {
+            log.info("Lesson write blocked for '{}': {}", resolved.getName(), denied.getMessage());
+            return null;
+        }
+    }
+
+    private String recordLessonUnprotected(ResolvedSkill resolved, Long agentId, String conversationId,
+                                           String content, int maxEntries) {
         // Reserved record headings in a body would make its storage boundaries ambiguous.
         if (HEADING.matcher(content).find()) return null;
         Path workspace = resolveWorkspace(resolved);

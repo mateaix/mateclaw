@@ -113,6 +113,17 @@ class SkillConsolidationServiceTest {
     }
 
     @Test
+    void lockedUmbrellaCannotBeOverwrittenOrAbsorbSources() {
+        stubLlm("[{\"umbrella_name\":\"spring-rest\",\"umbrella_content\":\"# replacement\","
+                + "\"absorb\":[\"spring-rest-1\",\"spring-rest-2\"],\"reason\":\"dupes\"}]");
+        SkillEntity umbrella = skill("spring-rest"); umbrella.setLocked(true);
+        when(skillService.findByName("spring-rest", 1L)).thenReturn(umbrella);
+        service.consolidate(candidates(5), LocalDateTime.now(), false, SkillCuratorReport.builder());
+        verify(skillManageTool, never()).skillManageAs(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(lifecycleService, never()).applyManual(any(), any(), any(), any());
+    }
+
+    @Test
     @DisplayName("a victim pinned while the reviewer was running aborts the merge")
     void revalidatesVictimsBeforeWriting() {
         stubLlm("[{\"umbrella_name\":\"spring-rest\",\"umbrella_content\":\"---\\nname: spring-rest\\n---\\n# X\","

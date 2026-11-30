@@ -714,6 +714,10 @@ public class SkillController {
     public R<SkillEntity> create(
             @RequestHeader(value = "X-Workspace-Id", required = false) Long workspaceId,
             @RequestBody SkillEntity skill) {
+        // Authorship and lock authority are server-owned, never frontmatter or CRUD input.
+        skill.setOrigin(vip.mate.skill.model.SkillOrigin.USER.code());
+        skill.setLocked(false);
+        skill.setBuiltin(false);
         // Always stamp the owning workspace from the request context — never
         // trust a workspaceId in the request body.
         skill.setWorkspaceId(workspaceId != null
@@ -729,6 +733,9 @@ public class SkillController {
         rejectVirtualSkillMutation(id);
         verifyResourceWorkspace(skillService.getSkill(id), workspaceId);
         skill.setId(id);
+        skill.setOrigin(null);
+        skill.setLocked(null);
+        skill.setBuiltin(null);
         return R.ok(skillService.updateSkill(skill));
     }
 

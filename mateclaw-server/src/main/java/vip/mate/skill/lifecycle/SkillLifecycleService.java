@@ -48,6 +48,11 @@ public class SkillLifecycleService {
     private final ObjectMapper objectMapper;
     private final SkillLifecycleProperties properties;
 
+    private vip.mate.skill.service.SkillEvolutionPolicy evolutionPolicy;
+
+    @Autowired
+    public void setEvolutionPolicy(vip.mate.skill.service.SkillEvolutionPolicy policy) { this.evolutionPolicy = policy; }
+
     /**
      * {@code @Lazy} on {@code runtimeService} breaks the construction cycle
      * {@code SkillService -> SkillLifecycleService -> SkillRuntimeService ->
@@ -113,6 +118,7 @@ public class SkillLifecycleService {
 
     /** Skills the curator must never touch (filtered out before the state machine). */
     public boolean isExempt(SkillEntity skill) {
+        if (skill == null || Boolean.TRUE.equals(skill.getLocked())) return true;
         if (Boolean.TRUE.equals(skill.getBuiltin())) {
             return true;
         }
@@ -174,7 +180,17 @@ public class SkillLifecycleService {
      * {@code applied < planned}.
      */
     public boolean apply(SkillEntity skill, LifecycleTransition t, LocalDateTime now) {
-        return applyManual(skill, t, now, defaultReason(t));
+        if (evolutionPolicy == null) {
+            if (isExempt(skill)) return false;
+            return applyManual(skill, t, now, defaultReason(t));
+        }
+        try {
+            return evolutionPolicy.executeProtected(skill.getId(), skill.getWorkspaceId(), true,
+                    fresh -> isExempt(fresh) ? false : applyManual(fresh, t, now, defaultReason(t)));
+        } catch (vip.mate.skill.service.SkillEvolutionPolicy.Denied denied) {
+            recordAudit("EVOLUTION_BLOCKED", skill, Map.of("reason", denied.getMessage()));
+            return false;
+        }
     }
 
     /**

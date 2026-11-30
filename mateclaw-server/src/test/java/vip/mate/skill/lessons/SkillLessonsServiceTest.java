@@ -54,6 +54,19 @@ class SkillLessonsServiceTest {
     }
 
     @Test
+    void lockedLessonWriteUsesFreshPolicyAndLeavesNoFileOrEvent() throws IOException {
+        Path skillDir = Files.createDirectories(tempDir.resolve("locked"));
+        ResolvedSkill skill = ResolvedSkill.builder().id(1L).name("locked").workspaceId(1L).skillDir(skillDir).build();
+        var policy = mock(vip.mate.skill.service.SkillEvolutionPolicy.class);
+        service.setEvolutionPolicy(policy);
+        when(policy.executeLessonWrite(eq("locked"), eq(1L), any()))
+                .thenThrow(new vip.mate.skill.service.SkillEvolutionPolicy.Denied("Skill is locked"));
+        assertNull(service.recordLesson(skill, 1L, "c1", "tip", 50));
+        assertFalse(Files.exists(skillDir.resolve("LESSONS.md")));
+        assertTrue(publishedEvents.isEmpty());
+    }
+
+    @Test
     @DisplayName("first write creates file with canonical header and section")
     void firstWriteCreatesFile() throws IOException {
         Path skillDir = Files.createDirectories(tempDir.resolve("clip-generator"));

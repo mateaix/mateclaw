@@ -87,6 +87,7 @@ class SkillCuratorJobTest {
         SkillEntity s = new SkillEntity();
         s.setId(id);
         s.setWorkspaceId(1L);
+        s.setOrigin("agent");
         s.setName("skill-" + id);
         s.setSkillType("dynamic");
         s.setBuiltin(false);
@@ -104,6 +105,21 @@ class SkillCuratorJobTest {
         when(agentBindingService.blockedByBindingCandidates(any(), eq(1L))).thenReturn(List.of());
         // reconcileOrphans queries archived rows first, loadCandidates second.
         when(skillMapper.selectList(any())).thenReturn(List.of(), candidates);
+    }
+
+    @Test
+    void allScopeStillReportsAndSkipsLockedUserAndLegacySkills() {
+        properties.setScope("ALL");
+        SkillEntity locked = candidate(1L, "active", now.minusDays(100)); locked.setLocked(true);
+        SkillEntity user = candidate(2L, "active", now.minusDays(100)); user.setOrigin("user");
+        SkillEntity legacy = candidate(3L, "active", now.minusDays(100)); legacy.setOrigin(null);
+        stubSweep(List.of(locked, user, legacy));
+        SkillCuratorReport report = job.dryRunNow();
+        assertEquals(0, report.getPlanned().archived());
+        assertEquals(3, report.getReconciliations().size());
+        assertTrue(report.getReconciliations().getFirst().contains("locked"));
+        verify(lifecycleService, never()).planTransition(any(), any());
+        verify(lifecycleService, never()).markObserved(any(), any());
     }
 
     // ==================== Gates ====================

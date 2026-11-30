@@ -75,6 +75,22 @@ class SkillControllerLifecycleTest {
         return s;
     }
 
+    @Test
+    void generalCrudCannotSetLockOrAutonomousAuthorship() {
+        SkillEntity incoming = skill("active", false);
+        incoming.setOrigin("agent"); incoming.setLocked(true); incoming.setBuiltin(true);
+        controller.create(1L, incoming);
+        assertEquals("user", incoming.getOrigin());
+        assertEquals(false, incoming.getLocked());
+        assertEquals(false, incoming.getBuiltin());
+        when(skillService.getSkill(SID)).thenReturn(skill("active", false));
+        incoming.setOrigin("routine"); incoming.setLocked(false); incoming.setBuiltin(true);
+        controller.update(SID, incoming, 1L);
+        assertEquals(null, incoming.getOrigin());
+        assertEquals(null, incoming.getLocked());
+        assertEquals(null, incoming.getBuiltin());
+    }
+
     // ==================== pin ====================
 
     @Test

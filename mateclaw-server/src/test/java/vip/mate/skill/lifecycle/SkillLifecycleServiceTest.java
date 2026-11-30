@@ -55,6 +55,18 @@ class SkillLifecycleServiceTest {
 
     private final LocalDateTime now = LocalDateTime.now();
 
+    @Test
+    void lockedSkillsAreExemptAndCannotAgeOut() {
+        SkillEntity locked = new SkillEntity();
+        locked.setLocked(true);
+        locked.setSkillType("custom");
+        locked.setOrigin("agent");
+        locked.setCreateTime(now.minusDays(999));
+        locked.setCuratorSeenAt(now.minusDays(999));
+        assertTrue(service.isExempt(locked));
+        assertEquals(LifecycleTransition.NONE, service.planTransition(locked, now));
+    }
+
     @BeforeAll
     static void initTableInfo() {
         // Lambda wrappers resolve column names from MyBatis-Plus's static

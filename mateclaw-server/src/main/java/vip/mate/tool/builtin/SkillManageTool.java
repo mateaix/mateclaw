@@ -49,6 +49,11 @@ public class SkillManageTool {
     private final SkillRuntimeService runtimeService;
     private final ApplicationEventPublisher eventPublisher;
 
+    private vip.mate.skill.service.SkillEvolutionPolicy evolutionPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setEvolutionPolicy(vip.mate.skill.service.SkillEvolutionPolicy policy) { this.evolutionPolicy = policy; }
+
     /** Skill 名称格式：小写字母/数字/连字符/下划线/点，首字符必须是字母或数字 */
     private static final Pattern NAME_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9._-]{0,63}$");
     /** Skill 内容最大长度（~25K tokens） */
@@ -151,10 +156,9 @@ public class SkillManageTool {
             // skill with the agent's owning workspace.
             @Nullable ToolContext toolContext
     ) {
-        // A tool call is by definition a live conversation turn, so anything
-        // arriving here was asked for by a person. Autonomous callers use
-        // skillManageAs() and declare their own origin.
-        return skillManageAs(SkillOrigin.USER, action, name, content, oldText, newText, filePath, toolContext);
+        // Cron-origin turns and their subagents are autonomous even though they
+        // use the ordinary tool registry. Authorship is separate from lock authority.
+        return skillManageAs(ChatOrigin.from(toolContext).cronOrigin() ? SkillOrigin.AGENT : SkillOrigin.USER, action, name, content, oldText, newText, filePath, toolContext);
     }
 
     /**
@@ -196,9 +200,32 @@ public class SkillManageTool {
             return "Error: workspace context is required for skill mutations";
         }
 
+        try {
+            if (evolutionPolicy != null) {
+                return evolutionPolicy.executeProtectedByName(normalizedName, workspaceId,
+                        skillOrigin != null && skillOrigin.curatorManaged(), "create".equalsIgnoreCase(action.strip()),
+                        ignored -> dispatchMutation(skillOrigin, action, normalizedName, content, oldText, newText,
+                                filePath, workspaceId, sourceConversationId, origin.agentId()));
+            }
+            SkillEntity target = skillService.findByName(normalizedName, workspaceId);
+            if (target != null) {
+                String denied = vip.mate.skill.service.SkillEvolutionPolicy.denial(target, workspaceId,
+                        skillOrigin != null && skillOrigin.curatorManaged());
+                if (denied != null) return "Error: " + denied;
+            }
+            return dispatchMutation(skillOrigin, action, normalizedName, content, oldText, newText,
+                    filePath, workspaceId, sourceConversationId, origin.agentId());
+        } catch (vip.mate.skill.service.SkillEvolutionPolicy.Denied denied) {
+            return "Error: " + denied.getMessage();
+        }
+    }
+
+    private String dispatchMutation(SkillOrigin skillOrigin, String action, String normalizedName, String content,
+                                    String oldText, String newText, String filePath, Long workspaceId,
+                                    String sourceConversationId, Long agentId) {
         return switch (action.strip().toLowerCase()) {
             case "create"     -> doCreate(normalizedName, content, workspaceId, sourceConversationId,
-                                          origin.agentId(), skillOrigin);
+                                          agentId, skillOrigin);
             case "edit"       -> doEdit(normalizedName, content, workspaceId, skillOrigin);
             case "patch"      -> doPatch(normalizedName, oldText, newText, workspaceId, skillOrigin);
             case "write_file" -> doWriteFile(normalizedName, filePath, content, workspaceId, skillOrigin);
