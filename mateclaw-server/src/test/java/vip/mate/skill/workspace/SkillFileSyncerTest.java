@@ -57,6 +57,16 @@ class SkillFileSyncerTest {
     }
 
     @Test
+    void lockedDiskFilesCannotBackfillMissingCanonicalRows() throws Exception {
+        SkillEntity skill=newSkill(10L,"demo"); skill.setLocked(true);
+        Path root=workspaceManager.resolveConventionPath("demo",skill.getWorkspaceId());
+        Files.createDirectories(root.resolve("scripts")); Files.writeString(root.resolve("scripts/run.py"),"changed disk");
+        when(mapper.selectList(any())).thenReturn(List.of());
+        assertEquals(0,syncer.syncOne(skill).filesBackfilledFromDisk());
+        verify(mapper,never()).insert(any(vip.mate.skill.model.SkillFileEntity.class));
+    }
+
+    @Test
     @DisplayName("DB rows materialize to a missing local cache")
     void materializesDbRowsOntoDisk() throws IOException {
         SkillEntity skill = newSkill(10L, "demo");

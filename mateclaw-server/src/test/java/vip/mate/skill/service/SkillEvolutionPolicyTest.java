@@ -40,6 +40,17 @@ class SkillEvolutionPolicyTest {
     }
 
     @Test
+    void diskIngestReadsFreshLockStateBeforeCallingSystemBackfill() {
+        AtomicBoolean ran=new AtomicBoolean();
+        policy.setLocked(1L,1L,true);
+        assertEquals("protected",policy.executeDiskIngest(1L,skill->{ran.set(true);return "ingested";},skill->"protected"));
+        assertFalse(ran.get());
+        policy.setLocked(1L,1L,false);
+        assertEquals("ingested",policy.executeDiskIngest(1L,skill->{ran.set(true);return "ingested";},skill->"protected"));
+        assertTrue(ran.get());
+    }
+
+    @Test
     void unlockedBuiltinLessonsRemainAllowedAcrossWorkspacesWhileCanonicalEditsStayProtected() {
         jdbc.update("UPDATE mate_skill SET builtin=TRUE WHERE id=1");
         assertEquals("sample", policy.executeLessonWrite("sample", 2L, skill -> skill.getName()));

@@ -1,6 +1,9 @@
 package vip.mate.tool.builtin;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
+import vip.mate.tool.guard.WorkspacePathGuard;
 import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -9,6 +12,17 @@ import static org.mockito.Mockito.mock;
 
 class EditFileNewlineTest {
     @TempDir Path root;
+    private Path previousDefaultRoot;
+
+    @BeforeEach void isolateAbsoluteTempPaths() {
+        previousDefaultRoot = WorkspacePathGuard.getDefaultRoot();
+        WorkspacePathGuard.setDefaultRoot(null);
+    }
+
+    @AfterEach void restoreSandboxRoot() {
+        WorkspacePathGuard.setDefaultRoot(previousDefaultRoot == null ? null : previousDefaultRoot.toString());
+    }
+
     private final EditFileTool tool = new EditFileTool(mock(vip.mate.i18n.I18nService.class));
     private String edit(String content, String oldText, String newText, boolean all) throws Exception {
         Path file = root.resolve("sample.txt"); Files.writeString(file, content);

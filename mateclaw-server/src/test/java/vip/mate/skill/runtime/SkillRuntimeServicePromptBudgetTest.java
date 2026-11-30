@@ -24,6 +24,22 @@ import static org.mockito.Mockito.when;
 class SkillRuntimeServicePromptBudgetTest {
 
     @Test
+    void fallbackManagementGuideRespectsSourceAndLockReviewBoundary() {
+        SkillService service = mock(SkillService.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        org.mockito.Mockito.doReturn(List.of(entity(1L, "sample", "custom"))).when(service).listEnabledSkills();
+
+        String prompt = service.buildSkillPromptEnhancement(200);
+
+        assertTrue(prompt.contains("agent-authored"));
+        assertTrue(prompt.contains("unlocked skills entrusted to autonomous maintenance"));
+        assertTrue(prompt.contains("user-authored, builtin, or locked"));
+        assertTrue(prompt.contains("skill_manage(action='suggest')"));
+        assertTrue(prompt.contains("Do not unlock, copy, or rename a protected skill"));
+        assertFalse(prompt.contains("patch it immediately"));
+        assertFalse(prompt.contains("don't wait to be asked"));
+    }
+
+    @Test
     @DisplayName("unbound prompt renders a small catalog and skips lessons")
     void unboundPromptUsesSmallCatalogAndSkipsLessons() {
         SkillService skillService = mock(SkillService.class);

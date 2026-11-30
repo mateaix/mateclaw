@@ -36,6 +36,9 @@ import java.nio.file.Path;
 @Component
 @lombok.RequiredArgsConstructor
 public class EditFileTool {
+    @org.springframework.beans.factory.annotation.Autowired
+    private vip.mate.skill.service.SkillMutationPathPolicy skillPaths;
+
 
     private final I18nService i18n;
 
@@ -50,6 +53,11 @@ public class EditFileTool {
             @ToolParam(description = "Replacement text") String newText,
             @ToolParam(description = "Replace all occurrences, default false (first only)", required = false) Boolean replaceAll,
             @Nullable ToolContext ctx) {
+        if (skillPaths == null) return edit_fileUnchecked(filePath, oldText, newText, replaceAll, ctx);
+        try { return skillPaths.file(filePath, ctx, () -> edit_fileUnchecked(filePath, oldText, newText, replaceAll, ctx)); }
+        catch (RuntimeException e) { return "Error: " + e.getMessage(); }
+    }
+    private String edit_fileUnchecked(String filePath, String oldText, String newText, Boolean replaceAll, ToolContext ctx) {
 
         JSONObject result = new JSONObject();
         result.set("filePath", filePath);

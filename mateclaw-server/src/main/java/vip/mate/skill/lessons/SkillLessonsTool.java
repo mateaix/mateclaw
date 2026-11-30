@@ -78,7 +78,7 @@ public class SkillLessonsTool {
         String lessonId = lessonsService.recordLesson(resolved, parsedAgentId, conversationId,
                 lesson, max);
         if (lessonId == null) {
-            return error("Lesson 记录失败：skill 可能仅存在于数据库（无 workspace 目录）。");
+            return "Error: Lesson not applied: skill may be locked or have no workspace directory. Use skill_manage with action=suggest to save a proposal for user review.";
         }
 
         JSONObject result = new JSONObject();

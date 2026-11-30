@@ -57,6 +57,7 @@ class SkillManageToolWriteFileTest {
         s.setWorkspaceId(1L);
         s.setName(name);
         s.setBuiltin(builtin);
+        s.setOrigin("agent");
         s.setSkillContent("---\nname: " + name + "\n---\n# x");
         return s;
     }
@@ -64,6 +65,7 @@ class SkillManageToolWriteFileTest {
     @Test
     void autonomousWriteCannotModifyLegacyUserSkill() {
         SkillEntity target = skill("legacy", false);
+        target.setOrigin(null);
         when(skillService.findByName("legacy", 1L)).thenReturn(target);
         scanPasses();
         String result = tool.skillManageAs(SkillOrigin.AGENT, "write_file", "legacy", "new", null, null,
@@ -97,7 +99,8 @@ class SkillManageToolWriteFileTest {
 
     @Test
     void cronToolCallCannotClaimForegroundMaintenanceAuthority() {
-        when(skillService.findByName("legacy", 1L)).thenReturn(skill("legacy", false));
+        SkillEntity legacy = skill("legacy", false); legacy.setOrigin(null);
+        when(skillService.findByName("legacy", 1L)).thenReturn(legacy);
         String result = tool.skill_manage("delete", "legacy", null, null, null, null,
                 ChatOrigin.cron("cron-1", 1L, null, null, null).toToolContext());
         assertTrue(result.contains("protected"), result);

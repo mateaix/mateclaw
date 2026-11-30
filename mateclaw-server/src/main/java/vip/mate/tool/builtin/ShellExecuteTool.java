@@ -50,6 +50,9 @@ public class ShellExecuteTool {
     @org.springframework.beans.factory.annotation.Autowired
     private vip.mate.tool.sandbox.MemberSandboxExecutor memberSandboxExecutor;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private vip.mate.skill.service.SkillMutationPathPolicy skillPaths;
+
     private static final int DEFAULT_TIMEOUT_SECONDS = 60;
     private static final int MAX_OUTPUT_BYTES = 10_000;
     private static final boolean IS_WINDOWS = System.getProperty("os.name", "")
@@ -69,6 +72,12 @@ public class ShellExecuteTool {
 
     /** Legacy Java entry point; presentation metadata never reaches execution. */
     public String execute_shell_command(String command, Integer timeoutSeconds, @Nullable ToolContext ctx) {
+        if (skillPaths == null) return executeShellUnchecked(command, timeoutSeconds, ctx);
+        try { return skillPaths.command(command, vip.mate.tool.guard.WorkspacePathGuard.getWorkingDirectory(ctx), ctx,
+                () -> executeShellUnchecked(command, timeoutSeconds, ctx)); }
+        catch (RuntimeException e) { return "Error: " + e.getMessage(); }
+    }
+    private String executeShellUnchecked(String command, Integer timeoutSeconds, ToolContext ctx) {
 
         if (vip.mate.workspace.core.service.MemberFileIsolation.isEnabled()) {
             return executeIsolated(command, timeoutSeconds, ctx);

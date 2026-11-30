@@ -56,6 +56,9 @@ public class SkillFileSyncer {
     private final SkillWorkspaceManager workspaceManager;
     private final SkillWorkspaceProperties workspaceProperties;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private vip.mate.skill.service.SkillEvolutionPolicy evolutionPolicy;
+
     /** Aggregate counters for one full sync pass. */
     public record SyncReport(int skillsConsidered,
                              int skillsBackfilled,
@@ -108,7 +111,9 @@ public class SkillFileSyncer {
         boolean didBackfill = false;
         int backfilled = 0;
         if (dbFiles.isEmpty()) {
-            backfilled = backfillFromDiskIfNeeded(skill, workspaceDir);
+            backfilled = evolutionPolicy != null
+                    ? evolutionPolicy.executeDiskIngest(skill.getId(), fresh -> backfillFromDiskIfNeeded(fresh, workspaceDir), fresh -> 0)
+                    : Boolean.TRUE.equals(skill.getLocked()) ? 0 : backfillFromDiskIfNeeded(skill, workspaceDir);
             if (backfilled == 0 && Boolean.TRUE.equals(skill.getBuiltin())) {
                 backfilled = backfillFromClasspathIfNeeded(skill);
             }

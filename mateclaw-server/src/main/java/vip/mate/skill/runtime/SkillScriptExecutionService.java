@@ -29,6 +29,9 @@ import java.util.concurrent.TimeUnit;
 @Service
 @RequiredArgsConstructor
 public class SkillScriptExecutionService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private vip.mate.skill.service.SkillMutationPathPolicy skillPaths;
+
 
     private static final long DEFAULT_TIMEOUT_SECONDS = 30;
     private static final long MAX_TIMEOUT_SECONDS = 600;
@@ -101,7 +104,7 @@ public class SkillScriptExecutionService {
      *
      * @param language       one of python / bash / node (and aliases); selects the interpreter
      * @param code           the source code to run; must be non-blank
-     * @param workingDir     directory the temp file is written to and the process cwd. When {@code null}
+     * @param workingDir     process cwd; inline source is materialized outside skill packages. When {@code null}
      *                       a private temp scratch directory is created and removed afterward; when
      *                       non-null it must be an existing directory (e.g. a skill or workspace dir)
      * @param args           optional positional arguments passed to the program
@@ -110,6 +113,18 @@ public class SkillScriptExecutionService {
      * @return execution result
      */
     public ScriptResult executeCode(String language, String code, Path workingDir,
+                                    List<String> args, Map<String, String> envVars, Long timeoutSeconds) {
+        return executeCode(language, code, workingDir, args, envVars, timeoutSeconds, null);
+    }
+    public ScriptResult executeCode(String language, String code, Path workingDir,
+                                    List<String> args, Map<String, String> envVars, Long timeoutSeconds,
+                                    org.springframework.ai.chat.model.ToolContext ctx) {
+        if (skillPaths == null) return executeCodeUnchecked(language, code, workingDir, args, envVars, timeoutSeconds);
+        try { return skillPaths.inline(code, workingDir, ctx,
+                () -> executeCodeUnchecked(language, code, workingDir, args, envVars, timeoutSeconds)); }
+        catch (RuntimeException e) { return ScriptResult.error(-1, "Error: " + e.getMessage()); }
+    }
+    private ScriptResult executeCodeUnchecked(String language, String code, Path workingDir,
                                     List<String> args, Map<String, String> envVars, Long timeoutSeconds) {
         if (MemberFileIsolation.isEnabled()) return ScriptResult.error(-1, "Use the isolated code executor in member isolation mode");
         if (code == null || code.isBlank()) {
@@ -141,10 +156,9 @@ public class SkillScriptExecutionService {
                 scratchDir = Files.createTempDirectory("mc_code_ws_");
                 dir = scratchDir;
             }
-            // Write the code into the working dir so the process cwd matches the
-            // file location — relative paths in the generated code resolve as the
-            // author expects, and skill-scoped runs stay inside the skill dir.
-            codeFile = Files.createTempFile(dir, "mc_code_", ext);
+            // Keep generated source outside skill packages. The subprocess cwd
+            // remains dir so relative reference/template reads retain their behavior.
+            codeFile = Files.createTempFile("mc_code_", ext);
             Files.writeString(codeFile, code, StandardCharsets.UTF_8);
             if (!IS_WINDOWS && ext.equals(".sh")) {
                 codeFile.toFile().setExecutable(true);
@@ -152,7 +166,7 @@ public class SkillScriptExecutionService {
             // Scrub sensitive host env vars: the code is LLM-authored, so it must
             // not inherit the server's API keys / tokens. Skill secrets, when
             // supplied via envVars, are re-added on top.
-            return executeResolved(codeFile, args, envVars, timeout, true);
+            return executeResolved(codeFile, args, envVars, timeout, true, dir);
         } catch (IOException e) {
             log.error("Failed to materialize inline code: {}", e.getMessage());
             return ScriptResult.error(-1, "Failed to write code file: " + e.getMessage());
@@ -164,6 +178,10 @@ public class SkillScriptExecutionService {
 
     private ScriptResult executeResolved(Path scriptPath, List<String> args, Map<String, String> envVars,
                                          long timeoutSeconds, boolean scrubSensitiveEnv) {
+        return executeResolved(scriptPath, args, envVars, timeoutSeconds, scrubSensitiveEnv, scriptPath.getParent());
+    }
+    private ScriptResult executeResolved(Path scriptPath, List<String> args, Map<String, String> envVars,
+                                         long timeoutSeconds, boolean scrubSensitiveEnv, Path workingDirectory) {
         if (MemberFileIsolation.isEnabled()) return ScriptResult.error(-1, "Skill script execution is unavailable in member isolation mode");
         if (!Files.exists(scriptPath) || !Files.isRegularFile(scriptPath)) {
             return ScriptResult.error(-1, "Script not found: " + scriptPath);
@@ -220,7 +238,7 @@ public class SkillScriptExecutionService {
             stderrFile = Files.createTempFile("mc_script_err_", ".tmp");
 
             ProcessBuilder pb = new ProcessBuilder(command);
-            pb.directory(scriptPath.getParent().toFile());
+            pb.directory(workingDirectory.toFile());
             pb.redirectOutput(stdoutFile.toFile());
             pb.redirectError(stderrFile.toFile());
             // Strip secrets from the inherited environment before injecting the

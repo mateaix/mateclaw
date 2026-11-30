@@ -338,6 +338,9 @@ public class SkillReflectionService {
                 continue;
             }
             String entry = "### " + skill.getName() + "\n"
+                    + "Source: " + java.util.Objects.toString(skill.getOrigin(), "legacy/user")
+                    + "; locked: " + Boolean.TRUE.equals(skill.getLocked())
+                    + "; protected changes require user review via suggestions\n"
                     + (skill.getDescription() == null ? "" : skill.getDescription().strip() + "\n")
                     + redactSensitive(truncate(skill.getSkillContent(), CATALOG_BODY_TRUNCATE_CHARS)) + "\n\n";
             if (sb.length() + entry.length() > charBudget) {

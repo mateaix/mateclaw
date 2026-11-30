@@ -63,6 +63,9 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class BundledSkillSyncer {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private vip.mate.skill.service.SkillEvolutionPolicy evolutionPolicy;
+
     private static final Pattern VERSION_PATTERN =
             Pattern.compile("^version:\\s*[\"']?([^\"'\\s]+)[\"']?", Pattern.MULTILINE);
 
@@ -196,6 +199,14 @@ public class BundledSkillSyncer {
     private void repairMissingBundleRows(String skillName, SkillBundleSource source, Path targetDir) {
         SkillEntity skill = skillService.findByName(skillName);
         if (skill == null || skill.getId() == null || !Boolean.TRUE.equals(skill.getBuiltin())) return;
+        if (evolutionPolicy != null) {
+            evolutionPolicy.executeDiskIngest(skill.getId(), fresh -> {
+                repairMissingBundleRowsUnchecked(fresh, source, targetDir); return null;
+            }, fresh -> null);
+        } else if (!Boolean.TRUE.equals(skill.getLocked())) repairMissingBundleRowsUnchecked(skill, source, targetDir);
+    }
+    private void repairMissingBundleRowsUnchecked(SkillEntity skill, SkillBundleSource source, Path targetDir) {
+        String skillName = skill.getName();
         Set<String> storedPaths = skillFileService.listBySkillId(skill.getId()).stream()
                 .map(row -> row.getFilePath()).collect(Collectors.toSet());
         try {

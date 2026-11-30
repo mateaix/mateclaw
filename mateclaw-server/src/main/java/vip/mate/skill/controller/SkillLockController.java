@@ -16,6 +16,28 @@ public class SkillLockController {
     private final SkillEvolutionPolicy policy;
     private final AuditEventService audit;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private vip.mate.skill.service.SkillEvolutionSuggestionService suggestions;
+
+    @GetMapping("/{id}/suggestions")
+    @RequireWorkspaceRole("member")
+    public R<java.util.List<vip.mate.skill.service.SkillEvolutionSuggestionService.Suggestion>> suggestions(@PathVariable Long id,
+            @RequestHeader(value = "X-Workspace-Id", required = false) Long workspaceId) {
+        return R.ok(suggestions.list(id, workspaceId == null ? 1L : workspaceId));
+    }
+    @PostMapping("/{id}/suggestions/{suggestionId}/dismiss")
+    @RequireWorkspaceRole("admin")
+    public R<vip.mate.skill.service.SkillEvolutionSuggestionService.Suggestion> dismiss(@PathVariable Long id, @PathVariable Long suggestionId,
+            @RequestHeader(value = "X-Workspace-Id", required = false) Long workspaceId) {
+        return R.ok(suggestions.decide(id, suggestionId, workspaceId == null ? 1L : workspaceId, false));
+    }
+    @PostMapping("/{id}/suggestions/{suggestionId}/apply")
+    @RequireWorkspaceRole("admin")
+    public R<vip.mate.skill.service.SkillEvolutionSuggestionService.Suggestion> apply(@PathVariable Long id, @PathVariable Long suggestionId,
+            @RequestHeader(value = "X-Workspace-Id", required = false) Long workspaceId) {
+        return R.ok(suggestions.decide(id, suggestionId, workspaceId == null ? 1L : workspaceId, true));
+    }
+
     public record LockRequest(Boolean locked) {}
 
     @PutMapping("/{id}/lock")

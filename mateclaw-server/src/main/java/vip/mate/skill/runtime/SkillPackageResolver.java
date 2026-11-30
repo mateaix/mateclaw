@@ -366,8 +366,8 @@ public class SkillPackageResolver {
             // of truth. Never write into it; mirror its content into the
             // DB column so the console shows what actually executes.
             Path skillMd = skillDir.resolve("SKILL.md");
-            content = "";
-            if (Files.exists(skillMd)) {
+            content = java.util.Objects.toString(entity.getSkillContent(), "");
+            if (!Boolean.TRUE.equals(entity.getLocked()) && Files.exists(skillMd)) {
                 try {
                     content = Files.readString(skillMd);
                     contentReconciler.mirrorToDb(entity, content);

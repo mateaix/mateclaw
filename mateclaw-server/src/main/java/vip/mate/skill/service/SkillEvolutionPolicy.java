@@ -73,6 +73,22 @@ public class SkillEvolutionPolicy {
         if (reason != null) throw new Denied(reason);
     }
 
+    /** Rollback repair runs after JDBC completion, with a new row lock protecting newer committed writes. */
+    public <T> T executeRecovery(Long id, Function<SkillEntity,T> repair) {
+        TransactionTemplate recovery = new TransactionTemplate(transactions.getTransactionManager());
+        recovery.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return recovery.execute(status -> repair.apply(mapper.selectForEvolution(id)));
+    }
+
+    /** System cache reconciliation may restore canonical files, but never ingest locked disk changes. */
+    public <T> T executeDiskIngest(Long id, Function<SkillEntity,T> ingestion, Function<SkillEntity,T> protectedResult) {
+        return transactions.execute(status -> {
+            SkillEntity fresh = mapper.selectForEvolution(id);
+            return fresh == null || Boolean.TRUE.equals(fresh.getLocked())
+                    ? protectedResult.apply(fresh) : ingestion.apply(fresh);
+        });
+    }
+
     /** Explicit user management is the sole lock setter; it serializes with every protected write. */
     public SkillEntity setLocked(Long id, Long workspaceId, boolean locked) {
         return transactions.execute(status -> {

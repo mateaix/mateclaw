@@ -54,6 +54,9 @@ public class SkillManageTool {
     @org.springframework.beans.factory.annotation.Autowired
     public void setEvolutionPolicy(vip.mate.skill.service.SkillEvolutionPolicy policy) { this.evolutionPolicy = policy; }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private vip.mate.skill.service.SkillEvolutionSuggestionService suggestions;
+
     /** Skill 名称格式：小写字母/数字/连字符/下划线/点，首字符必须是字母或数字 */
     private static final Pattern NAME_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9._-]{0,63}$");
     /** Skill 内容最大长度（~25K tokens） */
@@ -94,9 +97,10 @@ public class SkillManageTool {
 
         When to patch a skill:
         - When using a skill and finding it outdated, incomplete, or wrong
-        - Don't wait to be asked — patch immediately
+        - Respect locks and source ownership. Protected changes become reviewable suggestions.
 
         Actions:
+        - suggest: Propose a descriptive change for user review (never applies it)
         - create: Create a new skill with SKILL.md content (YAML frontmatter + markdown body)
         - edit: Replace entire skill content (for major rewrites; preferred when changing version + body together)
         - patch: Find-and-replace a specific section (for small targeted fixes)
@@ -156,9 +160,9 @@ public class SkillManageTool {
             // skill with the agent's owning workspace.
             @Nullable ToolContext toolContext
     ) {
-        // Cron-origin turns and their subagents are autonomous even though they
-        // use the ordinary tool registry. Authorship is separate from lock authority.
-        return skillManageAs(ChatOrigin.from(toolContext).cronOrigin() ? SkillOrigin.AGENT : SkillOrigin.USER, action, name, content, oldText, newText, filePath, toolContext);
+        // Model tools author agent resources. A foreground chat does not grant
+        // user-maintenance authority over existing user/legacy skill packages.
+        return skillManageAs(SkillOrigin.AGENT, action, name, content, oldText, newText, filePath, toolContext);
     }
 
     /**
@@ -201,23 +205,107 @@ public class SkillManageTool {
         }
 
         try {
+            if ("suggest".equalsIgnoreCase(action.strip())) {
+                return suggestions.propose(skillService.findByName(normalizedName, workspaceId), "suggest", content,
+                        oldText, newText, filePath, "Explicit agent suggestion", origin);
+            }
             if (evolutionPolicy != null) {
                 return evolutionPolicy.executeProtectedByName(normalizedName, workspaceId,
-                        skillOrigin != null && skillOrigin.curatorManaged(), "create".equalsIgnoreCase(action.strip()),
-                        ignored -> dispatchMutation(skillOrigin, action, normalizedName, content, oldText, newText,
+                        true, "create".equalsIgnoreCase(action.strip()),
+                        ignored -> dispatchAgentMutation(skillOrigin, action, normalizedName, content, oldText, newText,
                                 filePath, workspaceId, sourceConversationId, origin.agentId()));
             }
             SkillEntity target = skillService.findByName(normalizedName, workspaceId);
             if (target != null) {
                 String denied = vip.mate.skill.service.SkillEvolutionPolicy.denial(target, workspaceId,
-                        skillOrigin != null && skillOrigin.curatorManaged());
+                        true);
                 if (denied != null) return "Error: " + denied;
             }
-            return dispatchMutation(skillOrigin, action, normalizedName, content, oldText, newText,
+            return dispatchAgentMutation(skillOrigin, action, normalizedName, content, oldText, newText,
                     filePath, workspaceId, sourceConversationId, origin.agentId());
         } catch (vip.mate.skill.service.SkillEvolutionPolicy.Denied denied) {
+            if (suggestions != null) return suggestions.propose(skillService.findByName(normalizedName, workspaceId),
+                    action.strip().toLowerCase(), content, oldText, newText, filePath, denied.getMessage(), origin);
             return "Error: " + denied.getMessage();
         }
+    }
+
+    /** Trusted controller decision only; never exposed as a model tool or inferred from ChatOrigin. */
+    public String applyReviewedSuggestion(SkillEntity skill, String action, String content, String oldText,
+                                          String newText, String filePath) {
+        if (evolutionPolicy == null) throw new IllegalStateException("Evolution policy is required");
+        return evolutionPolicy.executeProtected(skill.getId(), skill.getWorkspaceId(), false, fresh -> {
+            workspaceManager.requireAgentMutationPath(fresh.getName(), fresh.getWorkspaceId(), action, filePath);
+            registerReviewedRollback(fresh, action, filePath);
+            String result = dispatchMutation(SkillOrigin.USER, action, fresh.getName(), content, oldText, newText,
+                    filePath, fresh.getWorkspaceId(), null, null);
+            if ("write_file".equals(action) && result != null && !result.startsWith("Error") && !result.startsWith("Security scan BLOCKED")) {
+                var stored = skillFileService.getFile(fresh.getId(), filePath);
+                byte[] expected = java.util.Objects.toString(content, "").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                if (stored == null || !java.util.Arrays.equals(expected, canonicalFileBytes(stored))
+                        || !vip.mate.skill.service.SkillFileService.sha256Hex(expected).equals(stored.getSha256())) {
+                    throw new IllegalStateException("Canonical supporting file was not persisted; suggestion was not applied");
+                }
+            }
+            return result;
+        });
+    }
+
+    private void registerReviewedRollback(SkillEntity skill, String action, String filePath) {
+        if (!java.util.Set.of("edit", "patch", "write_file").contains(action)) throw new IllegalArgumentException("Unsupported reviewed mutation");
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive())
+            throw new IllegalStateException("Reviewed mutations require an active transaction");
+        String beforeProtocol = skill.getSkillContent();
+        var beforeFile = "write_file".equals(action) ? skillFileService.getFile(skill.getId(), filePath) : null;
+        String beforeFileHash = canonicalFileHash(beforeFile);
+        var preimage = workspaceManager.captureEvolutionPreimage(skill.getName(), skill.getWorkspaceId(), action, filePath);
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override public void afterCompletion(int status) {
+                        try {
+                            if (status != STATUS_COMMITTED) {
+                                evolutionPolicy.executeRecovery(skill.getId(), current -> {
+                                    try {
+                                        if (current == null) return null; // deletion/management after rollback must not resurrect files
+                                        var currentFile = "write_file".equals(action) ? skillFileService.getFile(current.getId(), filePath) : null;
+                                        boolean unchanged = "write_file".equals(action)
+                                                ? java.util.Objects.equals(beforeFileHash, canonicalFileHash(currentFile))
+                                                : java.util.Objects.equals(beforeProtocol, current.getSkillContent());
+                                        if (unchanged) preimage.restore();
+                                        else preimage.materializeCurrent("write_file".equals(action)
+                                                ? canonicalFileBytes(currentFile)
+                                                : java.util.Objects.toString(current.getSkillContent(), "").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                                        runtimeService.refreshActiveSkills();
+                                        return null;
+                                    } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+                                });
+                            }
+                            preimage.discard();
+                        } catch (Exception e) {
+                            log.error("Reviewed skill rollback repair failed for id={}; preimages retained at {} for recovery",
+                                    skill.getId(), preimage.backupLocation(), e);
+                        }
+                    }
+                });
+    }
+
+    private static String canonicalFileHash(vip.mate.skill.model.SkillFileEntity row) {
+        return row == null ? "absent" : vip.mate.skill.service.SkillEvolutionSuggestionService.hash(
+                java.util.Objects.toString(row.getContentEncoding(), "") + ":" + java.util.Objects.toString(row.getContent(), ""));
+    }
+
+    private static byte[] canonicalFileBytes(vip.mate.skill.model.SkillFileEntity row) {
+        if (row == null) return null;
+        return "base64".equalsIgnoreCase(row.getContentEncoding())
+                ? java.util.Base64.getDecoder().decode(row.getContent())
+                : java.util.Objects.toString(row.getContent(), "").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private String dispatchAgentMutation(SkillOrigin origin, String action, String name, String content,
+                                         String oldText, String newText, String filePath, Long workspaceId,
+                                         String conversationId, Long agentId) {
+        workspaceManager.requireAgentMutationPath(name, workspaceId, action.strip().toLowerCase(), filePath);
+        return dispatchMutation(origin, action, name, content, oldText, newText, filePath, workspaceId, conversationId, agentId);
     }
 
     private String dispatchMutation(SkillOrigin skillOrigin, String action, String normalizedName, String content,

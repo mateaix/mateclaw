@@ -369,6 +369,95 @@ public class SkillWorkspaceManager {
         }
     }
 
+    /** Model mutations cannot use a per-workspace/skill symlink to alias a protected package. */
+    public void requireAgentMutationPath(String name, Long workspaceId, String action, String relative) {
+        Path trustedRoot = getWorkspaceRoot().toAbsolutePath().normalize();
+        Path skillRoot = resolveConventionPath(name, workspaceId).toAbsolutePath().normalize();
+        Path target = "write_file".equals(action) ? validateWritePath(skillRoot, relative) : skillRoot.resolve("SKILL.md");
+        if (target == null || !target.startsWith(trustedRoot))
+            throw new vip.mate.skill.service.SkillEvolutionPolicy.Denied("Unsafe skill mutation path");
+        // The configured parent root is trusted and may itself be a deployment symlink.
+        // Every convention component below it belongs to an agent-addressable package.
+        for (Path checked : List.of(target, skillRoot.resolve(vip.mate.skill.runtime.SkillContentReconciler.SYNC_MARKER))) {
+            for (Path part = checked; part != null && !part.equals(trustedRoot); part = part.getParent()) {
+                if (Files.isSymbolicLink(part)) throw new vip.mate.skill.service.SkillEvolutionPolicy.Denied(
+                        "Skill mutation path contains a symbolic link; repair the package through user management");
+            }
+        }
+    }
+
+    /** Target-only rollback backup for a reviewed mutation. Backups always live outside skill packages. */
+    public EvolutionPreimage captureEvolutionPreimage(String name, Long workspaceId, String action, String relative) {
+        requireAgentMutationPath(name, workspaceId, action, relative);
+        Path root = vip.mate.skill.service.SkillMutationPathPolicy.canonical(resolveConventionPath(name, workspaceId));
+        Path target = "write_file".equals(action) ? validateWritePath(root, relative) : root.resolve("SKILL.md");
+        if (target == null) throw new IllegalArgumentException("Unsafe reviewed mutation path");
+        target = vip.mate.skill.service.SkillMutationPathPolicy.canonical(target);
+        if (!target.startsWith(root)) throw new IllegalArgumentException("Reviewed mutation may not escape its skill package");
+        try { return new EvolutionPreimage(root, target, !"write_file".equals(action)); }
+        catch (IOException e) { throw new IllegalStateException("Cannot capture reviewed mutation rollback preimage", e); }
+    }
+
+    public static final class EvolutionPreimage {
+        private final Path target;
+        private final Path backup;
+        private final Map<Path, Path> copies = new LinkedHashMap<>();
+        private final List<Path> missingDirectories = new ArrayList<>();
+        private final boolean protocol;
+
+        private EvolutionPreimage(Path root, Path target, boolean protocol) throws IOException {
+            this.target = target; this.protocol = protocol;
+            backup = Files.createTempDirectory("mc_skill_rollback_");
+            List<Path> paths = new ArrayList<>(List.of(target));
+            if (protocol) paths.add(root.resolve(vip.mate.skill.runtime.SkillContentReconciler.SYNC_MARKER));
+            StringBuilder manifest = new StringBuilder();
+            for (Path path : paths) {
+                Path saved = null;
+                if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+                    if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Rollback target must be a regular file: " + path);
+                    saved = backup.resolve(copies.size() + ".before");
+                    Files.copy(path, saved, StandardCopyOption.COPY_ATTRIBUTES);
+                }
+                copies.put(path, saved);
+                manifest.append(path).append(" -> ").append(saved == null ? "ABSENT" : saved.getFileName()).append('\n');
+                for (Path parent = path.getParent(); parent != null && parent.startsWith(root) && !Files.exists(parent); parent = parent.getParent()) {
+                    if (!missingDirectories.contains(parent)) missingDirectories.add(parent);
+                }
+            }
+            Files.writeString(backup.resolve("manifest.txt"), manifest);
+        }
+
+        public Path backupLocation() { return backup; }
+
+        public void restore() throws IOException {
+            for (var copy : copies.entrySet()) {
+                if (copy.getValue() == null) Files.deleteIfExists(copy.getKey());
+                else {
+                    Files.createDirectories(copy.getKey().getParent());
+                    Files.copy(copy.getValue(), copy.getKey(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
+                }
+            }
+            // Only directories absent before this mutation, and still empty, may be removed.
+            missingDirectories.sort(Comparator.comparingInt(Path::getNameCount).reversed());
+            for (Path directory : missingDirectories) {
+                try { Files.deleteIfExists(directory); }
+                catch (DirectoryNotEmptyException ignored) { /* a concurrent unrelated file must remain */ }
+            }
+        }
+
+        /** A newer committed canonical target wins over the failed mutation's old preimage. */
+        public void materializeCurrent(byte[] bytes) throws IOException {
+            if (bytes == null) Files.deleteIfExists(target);
+            else { Files.createDirectories(target.getParent()); Files.write(target, bytes); }
+            if (protocol) Files.deleteIfExists(target.getParent().resolve(vip.mate.skill.runtime.SkillContentReconciler.SYNC_MARKER));
+        }
+
+        public void discard() throws IOException {
+            try (var files = Files.list(backup)) { for (Path file : files.toList()) Files.deleteIfExists(file); }
+            Files.deleteIfExists(backup);
+        }
+    }
+
     /**
      * 将数据库 skill 内容导出到工作区目录
      */

@@ -676,9 +676,11 @@ public class SkillService {
         catalog.append("After completing a complex task (5+ tool calls), fixing a tricky error, ");
         catalog.append("or discovering a non-trivial workflow, save the approach as a skill using ");
         catalog.append("`skill_manage(action='create')` so you can reuse it next time.\n\n");
-        catalog.append("When using a skill and finding it outdated, incomplete, or wrong, ");
-        catalog.append("patch it immediately with `skill_manage(action='patch')` — don't wait to be asked. ");
-        catalog.append("Skills that aren't maintained become liabilities.\n\n");
+        catalog.append("Skills created through model tools are agent-authored. ");
+        catalog.append("When a skill needs improvement, update only unlocked skills entrusted to autonomous maintenance. ");
+        catalog.append("For user-authored, builtin, or locked skills, describe the proposed improvement with ");
+        catalog.append("`skill_manage(action='suggest')` for user review. ");
+        catalog.append("Do not unlock, copy, or rename a protected skill to work around this boundary.\n\n");
         catalog.append("Keep SKILL.md lean: move bulky reference material or re-runnable scripts into ");
         catalog.append("`skill_manage(action='write_file')` under references/ or scripts/.\n\n");
 

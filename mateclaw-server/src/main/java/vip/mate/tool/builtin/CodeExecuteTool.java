@@ -59,6 +59,9 @@ import java.util.Set;
 @Component
 @RequiredArgsConstructor
 public class CodeExecuteTool {
+    @org.springframework.beans.factory.annotation.Autowired
+    private vip.mate.skill.service.SkillMutationPathPolicy skillPaths;
+
 
     private final SkillRuntimeService runtimeService;
     private final AgentWorkspaceResolver workspaceResolver;
@@ -120,6 +123,13 @@ public class CodeExecuteTool {
 
         @Nullable ToolContext ctx
     ) {
+        if (skillPaths == null) return executeCodeUnchecked(language, code, skillName, args, timeoutSeconds, ctx);
+        try { return skillPaths.command(code, WorkspacePathGuard.getWorkingDirectory(ctx), ctx,
+                () -> executeCodeUnchecked(language, code, skillName, args, timeoutSeconds, ctx)); }
+        catch (RuntimeException e) { return "Error: " + e.getMessage(); }
+    }
+    private String executeCodeUnchecked(String language, String code, String skillName, String args,
+                                       Integer timeoutSeconds, ToolContext ctx) {
         log.info("[CodeExecute] language={}, skill={}, codeChars={}",
                 language, skillName, code == null ? 0 : code.length());
 
@@ -163,13 +173,21 @@ public class CodeExecuteTool {
             }
         }
 
+        Path executionDirectory = workingDir;
+        Map<String, String> executionEnvironment = envVars;
+        if (skillPaths == null) return executeInDirectory(language, code, args, timeoutSeconds, ctx, executionDirectory, executionEnvironment);
+        return skillPaths.command(code, executionDirectory, ctx,
+                () -> executeInDirectory(language, code, args, timeoutSeconds, ctx, executionDirectory, executionEnvironment));
+    }
+    private String executeInDirectory(String language, String code, String args, Integer timeoutSeconds, ToolContext ctx,
+                                      Path workingDir, Map<String, String> envVars) {
         Long timeout = timeoutSeconds != null ? timeoutSeconds.longValue() : null;
         List<String> argList = normalizeArgs(args);
 
         long runStart = System.currentTimeMillis();
         try {
             SkillScriptExecutionService.ScriptResult result =
-                    executionService.executeCode(language, code, workingDir, argList, envVars, timeout);
+                    executionService.executeCode(language, code, workingDir, argList, envVars, timeout, ctx);
             // Surface any files the run wrote as one-click downloads so the user can
             // grab generated artifacts (xlsx / csv / images / …) without the model
             // having to call send_file or echo a server path.

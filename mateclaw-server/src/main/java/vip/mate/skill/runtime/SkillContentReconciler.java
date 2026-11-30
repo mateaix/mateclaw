@@ -66,6 +66,9 @@ public class SkillContentReconciler {
 
     private final SkillMapper skillMapper;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private vip.mate.skill.service.SkillEvolutionPolicy evolutionPolicy;
+
     /** What the reconciliation pass did. */
     public enum Action {
         /** Both stores already held the same content. */
@@ -92,6 +95,13 @@ public class SkillContentReconciler {
      * stages and diff-based write-backs see the merged value.
      */
     public Outcome reconcile(SkillEntity entity, Path workspaceDir) {
+        if (evolutionPolicy == null) return reconcileUnchecked(entity, workspaceDir);
+        return evolutionPolicy.executeDiskIngest(entity.getId(), fresh -> {
+            entity.setLocked(fresh.getLocked()); entity.setSkillContent(fresh.getSkillContent());
+            return reconcileUnchecked(entity, workspaceDir);
+        }, fresh -> new Outcome(fresh == null ? "" : java.util.Objects.toString(fresh.getSkillContent(), ""), Action.IN_SYNC));
+    }
+    private Outcome reconcileUnchecked(SkillEntity entity, Path workspaceDir) {
         String dbContent = entity.getSkillContent() == null ? "" : entity.getSkillContent();
         Path skillMd = workspaceDir.resolve("SKILL.md");
         String fsContent = readFileQuietly(skillMd);
@@ -101,6 +111,9 @@ public class SkillContentReconciler {
         Path marker = workspaceDir.resolve(SYNC_MARKER);
         String syncedHash = readMarker(marker);
 
+        if (Boolean.TRUE.equals(entity.getLocked()) && !dbHash.equals(fsHash)) {
+            return new Outcome(dbContent, Action.IN_SYNC);
+        }
         if (dbHash.equals(fsHash)) {
             if (!dbHash.equals(syncedHash)) {
                 writeMarkerQuietly(marker, dbHash);
@@ -150,7 +163,13 @@ public class SkillContentReconciler {
      * is the source of truth and no marker/backfill dance applies.
      */
     public void mirrorToDb(SkillEntity entity, String fsContent) {
-        if (fsContent == null || fsContent.isBlank()) return;
+        if (evolutionPolicy == null) { mirrorToDbUnchecked(entity, fsContent); return; }
+        evolutionPolicy.executeDiskIngest(entity.getId(), fresh -> {
+            mirrorToDbUnchecked(fresh, fsContent); entity.setSkillContent(fresh.getSkillContent()); return null;
+        }, fresh -> null);
+    }
+    private void mirrorToDbUnchecked(SkillEntity entity, String fsContent) {
+        if (Boolean.TRUE.equals(entity.getLocked()) || fsContent == null || fsContent.isBlank()) return;
         String dbContent = entity.getSkillContent() == null ? "" : entity.getSkillContent();
         if (fsContent.equals(dbContent)) return;
         if (writeDb(entity, fsContent)) {
@@ -161,7 +180,7 @@ public class SkillContentReconciler {
 
     private Outcome ingest(SkillEntity entity, Path marker, String fsContent, String fsHash, Action action) {
         if (!writeDb(entity, fsContent)) {
-            return new Outcome(fsContent, Action.FAILED);
+            return new Outcome(java.util.Objects.toString(entity.getSkillContent(), ""), Action.FAILED);
         }
         writeMarkerQuietly(marker, fsHash);
         log.info("Ingested workspace SKILL.md into skill_content for skill '{}' ({})",
@@ -194,10 +213,12 @@ public class SkillContentReconciler {
     private boolean writeDb(SkillEntity entity, String content) {
         if (entity.getId() == null) return false;
         try {
-            skillMapper.update(null, new LambdaUpdateWrapper<SkillEntity>()
+            int changed = skillMapper.update(null, new LambdaUpdateWrapper<SkillEntity>()
                     .eq(SkillEntity::getId, entity.getId())
+                    .eq(SkillEntity::getLocked, false)
                     .set(SkillEntity::getSkillContent, content)
                     .set(SkillEntity::getUpdateTime, LocalDateTime.now()));
+            if (changed == 0) return false;
             entity.setSkillContent(content);
             return true;
         } catch (Exception e) {

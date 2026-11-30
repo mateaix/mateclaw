@@ -27,7 +27,7 @@ class CodeExecuteToolOutcomeTest {
     final CodeExecuteTool tool=new CodeExecuteTool(null,null,service,null,new ObjectMapper(),null);
     @AfterEach void resetIsolation() {MemberFileIsolation.configure(null);}
     void result(int exit,String out,String err) {
-        when(service.executeCode(anyString(),anyString(),nullable(Path.class),nullable(List.class),anyMap(),nullable(Long.class)))
+        when(service.executeCode(anyString(),anyString(),nullable(Path.class),nullable(List.class),anyMap(),nullable(Long.class),nullable(ToolContext.class)))
             .thenReturn(new SkillScriptExecutionService.ScriptResult(exit,out,err));
     }
     ToolExecutionExecutor executor() {
@@ -134,7 +134,7 @@ class CodeExecuteToolOutcomeTest {
             doAnswer(invocation->{
                 Thread.currentThread().interrupt();
                 return new SkillScriptExecutionService.ScriptResult(exit,"partial","");
-            }).when(service).executeCode(anyString(),anyString(),nullable(Path.class),nullable(List.class),anyMap(),nullable(Long.class));
+            }).when(service).executeCode(anyString(),anyString(),nullable(Path.class),nullable(List.class),anyMap(),nullable(Long.class),nullable(ToolContext.class));
             var sink=new vip.mate.execution.evidence.service.ExecutionObservationSink(false);
             var capture=new McpToolResultCapture();
             try {
@@ -157,7 +157,7 @@ class CodeExecuteToolOutcomeTest {
         assertTrue(sink.observations().getFirst().summary().contains("exit=7"));
     }
     @Test void caughtExecutionExceptionStillMarksInvocationFailedWithoutCaptureContextDependency() {
-        when(service.executeCode(anyString(),anyString(),nullable(Path.class),nullable(List.class),anyMap(),nullable(Long.class)))
+        when(service.executeCode(anyString(),anyString(),nullable(Path.class),nullable(List.class),anyMap(),nullable(Long.class),nullable(ToolContext.class)))
             .thenThrow(new IllegalStateException("execution unavailable"));
         var capture=new McpToolResultCapture();
         var sink=new vip.mate.execution.evidence.service.ExecutionObservationSink(false);

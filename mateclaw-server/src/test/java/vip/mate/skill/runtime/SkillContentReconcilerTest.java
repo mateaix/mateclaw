@@ -49,7 +49,19 @@ class SkillContentReconcilerTest {
     @BeforeEach
     void setUp() {
         skillMapper = mock(SkillMapper.class);
+        org.mockito.Mockito.when(skillMapper.update(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).thenReturn(1);
         reconciler = new SkillContentReconciler(skillMapper);
+    }
+
+    @Test
+    void lockedCanonicalContentCannotBeReplacedByChangedOrLegacyDiskContent() throws Exception {
+        SkillEntity skill=entity("canonical"); skill.setLocked(true);
+        writeFile("changed disk");
+        assertThat(reconciler.reconcile(skill,workspaceDir).content()).isEqualTo("canonical");
+        assertThat(Files.readString(workspaceDir.resolve("SKILL.md"))).isEqualTo("changed disk");
+        reconciler.mirrorToDb(skill,"different explicit directory content");
+        assertThat(skill.getSkillContent()).isEqualTo("canonical");
+        verify(skillMapper,never()).update(any(),any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
     }
 
     private SkillEntity entity(String dbContent) {
