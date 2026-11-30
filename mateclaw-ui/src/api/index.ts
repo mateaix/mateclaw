@@ -267,7 +267,27 @@ export interface SkillSnapshotPreviewData { snapshotId: string; restoreCount: nu
 
 export interface SkillLessonEntry { id: string; heading: string; content: string; deletable: boolean }
 
+export interface SkillEvolutionSuggestion {
+  id: string
+  action: string
+  reason: string
+  content?: string
+  oldText?: string
+  newText?: string
+  filePath?: string
+  baseHash: string
+  status: 'pending' | 'applied' | 'dismissed'
+  createTime: string
+  applicable: boolean
+}
+
 export const skillApi = {
+  setLocked: (id: string | number, locked: boolean) => http.put(`/skills/${id}/lock`, { locked }),
+  suggestions: (id: string | number) => http.get(`/skills/${id}/suggestions`),
+  applySuggestion: (id: string | number, suggestionId: string) =>
+    http.post(`/skills/${id}/suggestions/${suggestionId}/apply`),
+  dismissSuggestion: (id: string | number, suggestionId: string) =>
+    http.post(`/skills/${id}/suggestions/${suggestionId}/dismiss`),
   /** Paginated skill listing with search, source, status, and sort filters. */
   page: (params: {
     page?: number

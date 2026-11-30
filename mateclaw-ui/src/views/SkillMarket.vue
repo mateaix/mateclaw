@@ -134,6 +134,7 @@
                 {{ getStatusPill(skill).label }}
               </span>
               <span class="source-label" :class="getSourceClass(skill)">{{ getSourceLabel(skill) }}</span>
+              <span v-if="skill.locked" class="lifecycle-badge" :title="t('skills.evolution.lockedHint')"><SkillLineIcon name="lock" :size="11" />{{ t('skills.evolution.locked') }}</span>
               <span v-if="skill.version" class="skill-version">v{{ skill.version }}</span>
               <span
                 v-if="!isSkillRowVirtual(skill) && skill.lastActivityAt"
@@ -301,6 +302,7 @@
         <!-- Overview tab — manifest-projected chips (read-only) +
              DB-only display overrides (editable) + collapsed manifest. -->
         <div v-if="detailTab === 'overview'" class="detail-section">
+          <SkillEvolutionPanel v-if="!isVirtualSkill" :key="String(detailSkill.id)" :skill="detailSkill" @updated="updateEvolutionSkill" />
           <!-- Lifecycle: state + last-used + pin / archive / restore. -->
           <div v-if="!isVirtualSkill" class="detail-block">
             <div class="detail-block-head">
@@ -822,6 +824,7 @@
 
 <script setup lang="ts">
 import SkillLessonsPanel from '@/components/skill/SkillLessonsPanel.vue'
+import SkillEvolutionPanel from '@/components/skill/SkillEvolutionPanel.vue'
 import { useSkillLessons } from '@/composables/useSkillLessons'
 import SkillScanIncompleteNotice from '@/components/skill/SkillScanIncompleteNotice.vue'
 import { hasIncompleteSkillScan } from '@/utils/skillScanState'
@@ -1671,6 +1674,11 @@ function patchSkillInPlace(updated: Skill) {
   applySkillSnapshot(updated, [segments.enabled, segments.available], detailSkill)
 }
 
+function updateEvolutionSkill(updated: Skill) {
+  patchSkillInPlace(updated)
+  void loadRuntimeStatus()
+}
+
 async function deleteSkill(idOrSkill: string | number | Skill) {
   // RFC-090 §14.5 — UI "Delete" routes to uninstall, not hard-delete:
   //   - DELETE /skills/install/{name} archives the workspace + soft-delete row
@@ -2036,28 +2044,22 @@ function getSourceBadge(skill: Skill): string {
  *   1. builtin=true       → "Built-in"
  *   2. skillType=mcp      → "MCP"
  *   3. skillType=acp      → "ACP" (Phase 7)
- *   4. sourceConversationId set → "AI Synthesized" (RFC-023)
- *   5. configJson.source.type / upstream → "ClawHub" / "GitHub"
- *   6. fallback           → "Local"
+ *   4. origin agent/routine → autonomously learned
+ *   5. fallback           → human maintained (including legacy/unknown origin)
+ * Distribution source does not establish authorship or autonomous permissions.
  */
 function getSourceLabel(skill: Skill): string {
   if (skill.builtin) return t('skills.source.builtin')
   if (skill.skillType === 'mcp') return 'MCP'
   if (skill.skillType === 'acp') return 'ACP'
-  if (skill.sourceConversationId) return t('skills.source.synthesized')
-  try {
-    const config = skill.configJson ? JSON.parse(skill.configJson) : null
-    const sourceType = config?.source?.type || config?.upstream
-    if (sourceType === 'clawhub') return 'ClawHub'
-    if (sourceType === 'github') return 'GitHub'
-  } catch { /* ignore */ }
-  return t('skills.source.local')
+  if (skill.origin === 'agent' || skill.origin === 'routine') return t('skills.evolution.origins.autonomous')
+  return t('skills.evolution.origins.human')
 }
 
 function getSourceClass(skill: Skill): string {
   if (skill.builtin) return 'src-builtin'
   if (skill.skillType === 'mcp' || skill.skillType === 'acp') return 'src-protocol'
-  if (skill.sourceConversationId) return 'src-synth'
+  if (skill.origin === 'agent' || skill.origin === 'routine') return 'src-synth'
   return 'src-local'
 }
 

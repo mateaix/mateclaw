@@ -405,6 +405,10 @@ export interface Skill {
   skillContent?: string
   enabled: boolean
   builtin?: boolean
+  /** User-controlled evolution boundary, independent of enabled/pinned. */
+  locked?: boolean
+  /** Authorship, never inferred from conversation IDs or usage. */
+  origin?: 'user' | 'agent' | 'routine' | string | null
   tags?: string
   createTime: string
   /** RFC-023: 来源对话 ID（AI 合成时记录） */
