@@ -23,6 +23,10 @@ public class SkillLifecycleProperties {
     /** Master switch. When {@code false} the daily sweep never runs. */
     private boolean enabled = true;
 
+    /** Shared agent/routine pool admission limit for unattended creates; 0 means unlimited. */
+    @Min(0)
+    private int maxAgentCreated = 0;
+
     /** Cron expression for the daily sweep. Defaults to 02:00 every day. */
     private String cron = "0 0 2 * * *";
 

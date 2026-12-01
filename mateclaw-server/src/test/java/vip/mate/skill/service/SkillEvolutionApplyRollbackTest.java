@@ -67,6 +67,9 @@ class SkillEvolutionApplyRollbackTest {
         createEntityTable("mate_audit_event", AuditEventEntity.class);
         MybatisConfiguration config = new MybatisConfiguration();
         config.addMapper(SkillMapper.class); config.addMapper(SkillFileMapper.class); config.addMapper(AuditEventMapper.class);
+        config.addMapper(vip.mate.workspace.core.repository.WorkspaceMapper.class);
+        jdbc.execute("CREATE TABLE mate_workspace(id BIGINT PRIMARY KEY,deleted INT DEFAULT 0)");
+        jdbc.execute("INSERT INTO mate_workspace(id) VALUES(1)");
         MybatisSqlSessionFactoryBean factory = new MybatisSqlSessionFactoryBean();
         factory.setDataSource(source); factory.setConfiguration(config);
         SqlSessionTemplate session = new SqlSessionTemplate(factory.getObject());
@@ -92,6 +95,8 @@ class SkillEvolutionApplyRollbackTest {
         };
         transactionManager = manager;
         policy = new SkillEvolutionPolicy(skills, manager);
+        var learning = new vip.mate.skill.lifecycle.SkillLifecycleProperties(); learning.setMaxAgentCreated(10);
+        policy.configureLearningBudget(learning, session.getMapper(vip.mate.workspace.core.repository.WorkspaceMapper.class), audit);
         SkillWorkspaceProperties properties = new SkillWorkspaceProperties(); properties.setRoot(directory.toString());
         workspaceProperties = properties;
         ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
@@ -108,6 +113,7 @@ class SkillEvolutionApplyRollbackTest {
         ProxyFactory proxy = new ProxyFactory(target); proxy.setProxyTargetClass(true);
         proxy.addAdvice(new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource()));
         suggestions = (SkillEvolutionSuggestionService) proxy.getProxy();
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "suggestions", suggestions);
         SkillEntity skill = new SkillEntity(); skill.setId(1L); skill.setWorkspaceId(1L); skill.setName("sample");
         skill.setSkillContent("before"); skill.setOrigin("agent"); skill.setBuiltin(false); skill.setLocked(true);
         skills.insert(skill);
@@ -148,6 +154,40 @@ class SkillEvolutionApplyRollbackTest {
     private org.springframework.ai.chat.model.ToolContext agentContext() {
         return ChatOrigin.from(new org.springframework.ai.chat.model.ToolContext(Map.of()))
                 .withWorkspace(1L, directory.toString()).toToolContext();
+    }
+
+    @Test
+    void automaticProtectedCreateKeepsReliableSuggestionWithoutApplying() {
+        var result = tool.learnAs(vip.mate.skill.model.SkillOrigin.ROUTINE, "create", "sample", "better workflow",
+                null, null, agentContext());
+        assertFalse(result.applied());
+        assertEquals("pending", suggestions.list(1L, 1L).getFirst().status());
+        assertEquals("before", skills.selectById(1L).getSkillContent());
+    }
+
+    @Test
+    void automaticPathRefusalKeepsSuggestionWithoutMutatingAlias() throws Exception {
+        policy.setLocked(1L, 1L, false);
+        Path victim = directory.resolve("victim.md"); Files.writeString(victim, "protected");
+        Files.delete(root.resolve("SKILL.md")); Files.createSymbolicLink(root.resolve("SKILL.md"), victim);
+        var result = tool.learnAs(vip.mate.skill.model.SkillOrigin.ROUTINE, "create", "sample", "better workflow",
+                null, null, agentContext());
+        assertFalse(result.applied());
+        assertEquals("pending", suggestions.list(1L, 1L).getFirst().status());
+        assertEquals("protected", Files.readString(victim));
+    }
+
+    @Test
+    void failedAutomaticPromotionRestoresCreatedDiskProjectionAndCanonicalRow() throws Exception {
+        Path created = root.getParent().resolve("learned");
+        assertThrows(IllegalStateException.class, () -> new org.springframework.transaction.support.TransactionTemplate(transactionManager).execute(status -> {
+            assertTrue(tool.learnAs(vip.mate.skill.model.SkillOrigin.ROUTINE, "create", "learned", "reusable workflow",
+                    null, null, agentContext()).applied());
+            assertTrue(Files.exists(created.resolve("SKILL.md")));
+            throw new IllegalStateException("candidate write failed");
+        }));
+        assertNull(skills.selectNamedForEvolution("learned", 1L));
+        assertFalse(Files.exists(created.resolve("SKILL.md")));
     }
 
     @Test

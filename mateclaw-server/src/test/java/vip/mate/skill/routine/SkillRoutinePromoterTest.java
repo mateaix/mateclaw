@@ -2,6 +2,16 @@ package vip.mate.skill.routine;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.BeforeAll;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.apache.ibatis.session.Configuration;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.core.JdbcTemplate;
+import vip.mate.skill.service.SkillLearningResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
@@ -36,6 +46,12 @@ class SkillRoutinePromoterTest {
     private ChatModel model;
     private SkillRoutinePromoter promoter;
     private SkillRoutineCandidateEntity candidate;
+    private SkillRoutineProperties properties;
+
+    @BeforeAll
+    static void initTableInfo() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), ""), SkillRoutineCandidateEntity.class);
+    }
 
     @BeforeEach
     void setUp() {
@@ -47,8 +63,9 @@ class SkillRoutinePromoterTest {
         when(builder.buildRuntimeChatModel(any())).thenReturn(model);
         when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(
                 new AssistantMessage("{\"name\":\"sample\",\"content\":\"Reusable workflow\"}")))));
+        properties = new SkillRoutineProperties();
         promoter = new SkillRoutinePromoter(mapper, conversations, tool,
-                mock(ModelConfigService.class), builder, new SkillRoutineProperties(), new ObjectMapper());
+                mock(ModelConfigService.class), builder, properties, new ObjectMapper());
         candidate = new SkillRoutineCandidateEntity();
         candidate.setId(1L);
         candidate.setWorkspaceId(7L);
@@ -133,6 +150,108 @@ class SkillRoutinePromoterTest {
         verify(conversations, never()).listMessages(anyString());
         verifyNoInteractions(model, tool, mapper);
         assertObserving();
+    }
+
+    @Test
+    void automaticPromotionUsesBudgetedEntryAndRetainsDeferredCandidate() {
+        automaticTransaction();
+        doReturn(new SkillLearningResult(SkillLearningResult.Status.DEFERRED, "budget reached"))
+                .when(tool).learnAs(any(), any(), any(), any(), any(), any(), any());
+        assertEquals(0, promoter.promoteQualified());
+        verify(tool).learnAs(eq(SkillOrigin.ROUTINE), eq("create"), eq("sample"), any(), isNull(), isNull(), any());
+        verify(tool, never()).skillManageAs(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(mapper, never()).updateById(any(SkillRoutineCandidateEntity.class));
+        assertObserving();
+    }
+
+    @Test
+    void manualPromotionBypassesBackgroundEntry() {
+        creationReturns("Skill 'sample' created successfully (security scan: PASSED).");
+        when(mapper.updateById(any(SkillRoutineCandidateEntity.class))).thenReturn(1);
+        assertTrue(promoter.promoteCandidate(candidate));
+        verify(tool, never()).learnAs(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void automaticCreateAndCandidateWriteCommitTogether() {
+        JdbcTemplate jdbc = automaticTransaction();
+        when(mapper.updateById(any(SkillRoutineCandidateEntity.class))).thenAnswer(invocation -> {
+            assertObserving(); // caller state is only changed after commit
+            return jdbc.update("insert into promoted_candidate values (1)");
+        });
+        assertEquals(1, promoter.promoteQualified());
+        assertEquals(1, jdbc.queryForObject("select count(*) from learned_skill", Integer.class));
+        assertEquals(1, jdbc.queryForObject("select count(*) from promoted_candidate", Integer.class));
+        assertEquals(SkillRoutineCandidateEntity.STATUS_PROMOTED, candidate.getStatus());
+    }
+
+    @Test
+    void automaticCandidateWriteFailureRollsBackCreatedSkill() {
+        JdbcTemplate jdbc = automaticTransaction();
+        when(mapper.updateById(any(SkillRoutineCandidateEntity.class))).thenReturn(0);
+        assertEquals(0, promoter.promoteQualified());
+        assertEquals(0, jdbc.queryForObject("select count(*) from learned_skill", Integer.class));
+        assertObserving();
+    }
+
+    @Test
+    void budgetDeferralCommitsDecisionWithoutPromotingCandidate() {
+        JdbcTemplate jdbc = automaticTransaction();
+        jdbc.execute("create table budget_decision (id int primary key)");
+        doAnswer(invocation -> {
+            jdbc.update("insert into budget_decision values (1)");
+            return new SkillLearningResult(SkillLearningResult.Status.DEFERRED, "budget reached");
+        }).when(tool).learnAs(any(), any(), any(), any(), any(), any(), any());
+        assertEquals(0, promoter.promoteQualified());
+        assertEquals(1, jdbc.queryForObject("select count(*) from budget_decision", Integer.class));
+        assertEquals(0, jdbc.queryForObject("select count(*) from learned_skill", Integer.class));
+        verify(mapper, never()).updateById(any(SkillRoutineCandidateEntity.class));
+        assertObserving();
+    }
+
+    @Test
+    void automaticRejectedCreationRollsBackItsWrites() {
+        JdbcTemplate jdbc = automaticTransaction();
+        doAnswer(invocation -> {
+            jdbc.update("insert into learned_skill values (1)");
+            return new SkillLearningResult(SkillLearningResult.Status.REJECTED, "write rejected");
+        }).when(tool).learnAs(any(), any(), any(), any(), any(), any(), any());
+        assertEquals(0, promoter.promoteQualified());
+        assertEquals(0, jdbc.queryForObject("select count(*) from learned_skill", Integer.class));
+        verify(mapper, never()).updateById(any(SkillRoutineCandidateEntity.class));
+        assertObserving();
+    }
+
+    @Test
+    void commitFailureLeavesCandidateObserving() {
+        properties.setEnabled(true);
+        when(mapper.selectList(any())).thenReturn(List.of(candidate));
+        PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
+        when(manager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        doThrow(new IllegalStateException("commit failed")).when(manager).commit(any());
+        promoter.setTransactionManager(manager);
+        when(tool.learnAs(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new SkillLearningResult(SkillLearningResult.Status.APPLIED, "created"));
+        when(mapper.updateById(any(SkillRoutineCandidateEntity.class))).thenReturn(1);
+        assertEquals(0, promoter.promoteQualified());
+        verify(manager).commit(any());
+        assertObserving();
+    }
+
+    private JdbcTemplate automaticTransaction() {
+        properties.setEnabled(true);
+        when(mapper.selectList(any())).thenReturn(List.of(candidate));
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(
+                "jdbc:h2:mem:routine-" + java.util.UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", "");
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        jdbc.execute("create table learned_skill (id int primary key)");
+        jdbc.execute("create table promoted_candidate (id int primary key)");
+        promoter.setTransactionManager(new DataSourceTransactionManager(dataSource));
+        when(tool.learnAs(any(), any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
+            jdbc.update("insert into learned_skill values (1)");
+            return new SkillLearningResult(SkillLearningResult.Status.APPLIED, "created");
+        });
+        return jdbc;
     }
 
     private void creationReturns(String result) {

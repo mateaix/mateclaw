@@ -22,6 +22,78 @@ public class SkillEvolutionPolicy {
         this.transactions = new TransactionTemplate(manager);
     }
 
+    private vip.mate.skill.lifecycle.SkillLifecycleProperties learningProperties;
+    private vip.mate.workspace.core.repository.WorkspaceMapper workspaces;
+    private vip.mate.audit.repository.AuditEventMapper audit;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void configureLearningBudget(vip.mate.skill.lifecycle.SkillLifecycleProperties properties,
+            vip.mate.workspace.core.repository.WorkspaceMapper workspaces,
+            vip.mate.audit.repository.AuditEventMapper audit) {
+        this.learningProperties = properties;
+        this.workspaces = workspaces;
+        this.audit = audit;
+    }
+
+    public record LearningBudget(int limit, long used, boolean reached) {}
+
+    /** One canonical counting rule for admission and the operator's status view. */
+    public LearningBudget learningBudget(Long workspaceId) {
+        if (workspaceId == null || workspaceId <= 0) throw new Denied("Workspace context is required");
+        if (learningProperties == null) throw new IllegalStateException("Learning budget is not configured");
+        int limit = learningProperties.getMaxAgentCreated();
+        Long used = mapper.selectCount(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SkillEntity>()
+                .eq(SkillEntity::getWorkspaceId, workspaceId)
+                .eq(SkillEntity::getDeleted, 0)
+                .and(q -> q.eq(SkillEntity::getBuiltin, false).or().isNull(SkillEntity::getBuiltin))
+                .in(SkillEntity::getOrigin, SkillOrigin.curatorManagedCodes())
+                .and(q -> q.ne(SkillEntity::getLifecycleState, "archived").or().isNull(SkillEntity::getLifecycleState)));
+        if (used == null) throw new IllegalStateException("Skill pool count is unavailable");
+        return new LearningBudget(limit, used, limit > 0 && used >= limit);
+    }
+
+    /** Trusted Java background entry only. Workspace mutex precedes every target-skill lock. */
+    public SkillLearningResult executeBackgroundCreate(Long workspaceId,
+            java.util.function.Supplier<SkillLearningResult> create) {
+        if (workspaceId == null || workspaceId <= 0) throw new Denied("Workspace context is required");
+        if (learningProperties == null) throw new IllegalStateException("Learning budget is not configured");
+        return transactions.execute(status -> {
+            if (learningProperties.getMaxAgentCreated() > 0) {
+                if (workspaces.lockForSkillLearning(workspaceId) == null) throw new Denied("Workspace no longer exists");
+                LearningBudget budget = learningBudget(workspaceId);
+                if (budget.reached()) {
+                    var event = new vip.mate.audit.model.AuditEventEntity();
+                    event.setWorkspaceId(workspaceId); event.setUserId(0L); event.setUsername("background-learning");
+                    event.setResourceType("SKILL"); event.setResourceId("learning-budget");
+                    event.setResourceName("Background skill admission"); event.setAction("EVOLUTION_DEFERRED");
+                    event.setCreateTime(java.time.LocalDateTime.now());
+                    event.setDetailJson("{\"reason\":\"budget_reached\",\"limit\":" + budget.limit()
+                            + ",\"used\":" + budget.used() + "}");
+                    if (audit.insert(event) != 1) throw new IllegalStateException("Learning deferral was not persisted");
+                    return new SkillLearningResult(SkillLearningResult.Status.DEFERRED,
+                            "Background skill budget reached (" + budget.used() + "/" + budget.limit()
+                            + "); improve an existing skill or keep this candidate for review.");
+                }
+            }
+            if (learningProperties.getMaxAgentCreated() == 0 && workspaces.findForSkillLearning(workspaceId) == null)
+                throw new Denied("Workspace no longer exists");
+            SkillLearningResult result = create.get();
+            if (result == null) throw new IllegalStateException("Background create returned no outcome");
+            if (result.status() == SkillLearningResult.Status.REJECTED) status.setRollbackOnly();
+            return result;
+        });
+    }
+
+    /** Post-completion disk repair holds a fresh admission/name lock rather than an ended transaction. */
+    public <T> T executeBackgroundRecovery(String name, Long workspaceId, Function<SkillEntity,T> repair) {
+        TransactionTemplate recovery = new TransactionTemplate(transactions.getTransactionManager());
+        recovery.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return recovery.execute(status -> {
+            if (workspaces.lockForSkillLearning(workspaceId) == null) throw new Denied("Workspace no longer exists");
+            return repair.apply(mapper.selectNamedForEvolution(name, workspaceId));
+        });
+    }
+
     public static String denial(SkillEntity skill, Long workspaceId, boolean autonomous) {
         if (skill == null) return "Skill no longer exists";
         if (!Objects.equals(workspaceId, skill.getWorkspaceId())) return "Skill belongs to another workspace";
@@ -48,11 +120,16 @@ public class SkillEvolutionPolicy {
     /** Missing rows are allowed only for create; existing names, including builtins, are locked and checked. */
     public <T> T executeProtectedByName(String name, Long workspaceId, boolean autonomous,
                                       boolean allowMissing, Function<SkillEntity, T> mutation) {
-        return transactions.execute(status -> {
+        // Eligibility refusal is a read-only outcome. Throw it after the participating
+        // template returns, so a caller can persist an audit-only suggestion in its transaction.
+        record Outcome<T>(T value, String refusal) {}
+        Outcome<T> outcome = transactions.execute(status -> {
             SkillEntity fresh = mapper.selectNamedForEvolution(name, workspaceId);
-            if (fresh != null || !allowMissing) requireAllowed(fresh, workspaceId, autonomous);
-            return mutation.apply(fresh);
+            String refusal = fresh != null || !allowMissing ? denial(fresh, workspaceId, autonomous) : null;
+            return refusal != null ? new Outcome<T>(null, refusal) : new Outcome<T>(mutation.apply(fresh), null);
         });
+        if (outcome.refusal() != null) throw new Denied(outcome.refusal());
+        return outcome.value();
     }
 
     /** Lessons are separate learning notes: unlocked builtin skills retain their existing Lesson capability. */

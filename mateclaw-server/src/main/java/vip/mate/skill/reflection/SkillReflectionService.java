@@ -25,6 +25,7 @@ import vip.mate.memory.event.ConversationCompletedEvent;
 import vip.mate.skill.model.SkillEntity;
 import vip.mate.skill.model.SkillOrigin;
 import vip.mate.skill.service.SkillService;
+import vip.mate.skill.service.SkillLearningResult;
 import vip.mate.tool.builtin.SkillManageTool;
 import vip.mate.workspace.conversation.ConversationService;
 import vip.mate.workspace.conversation.model.ConversationEntity;
@@ -258,12 +259,14 @@ public class SkillReflectionService {
 
         ToolContext toolContext = buildToolContext(agentId, conversationId, workspaceId);
         int applied = 0;
+        int attempted = 0;
         for (JsonNode action : plan) {
-            if (applied >= properties.getMaxActionsPerRun()) {
+            if (attempted >= properties.getMaxActionsPerRun()) {
                 log.info("[SkillReflect] Hit maxActionsPerRun={} for conv={}, stopping",
                         properties.getMaxActionsPerRun(), conversationId);
                 break;
             }
+            attempted++;
             if (applyAction(action, toolContext)) {
                 applied++;
             }
@@ -299,14 +302,14 @@ public class SkillReflectionService {
             return false;
         }
         try {
-            String result = skillManageTool.skillManageAs(SkillOrigin.AGENT, act, name, content,
-                    oldText, newText, null, toolContext);
-            boolean ok = result != null && !result.startsWith("Error") && !result.startsWith("Security scan BLOCKED");
+            SkillLearningResult result = skillManageTool.learnAs(SkillOrigin.AGENT, act, name, content,
+                    oldText, newText, toolContext);
+            boolean ok = result != null && result.applied();
             if (ok) {
                 log.info("[SkillReflect] {} '{}' — {}", act, name,
                         action.path("reason").asText(""));
             } else {
-                log.debug("[SkillReflect] {} '{}' rejected: {}", act, name, result);
+                log.debug("[SkillReflect] {} '{}' not applied: {}", act, name, result);
             }
             return ok;
         } catch (Exception e) {

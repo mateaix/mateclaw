@@ -14,6 +14,7 @@ import net.javacrumbs.shedlock.core.SimpleLock;
 import vip.mate.agent.AgentGraphBuilder;
 import vip.mate.llm.service.ModelConfigService;
 import vip.mate.skill.service.SkillService;
+import vip.mate.skill.service.SkillLearningResult;
 import vip.mate.skill.model.SkillOrigin;
 import vip.mate.tool.builtin.SkillManageTool;
 import vip.mate.workspace.conversation.ConversationService;
@@ -100,7 +101,7 @@ class SkillReflectionServiceTest {
         properties.setEnabled(false);
         service.maybeReflect(1L, "conv-1", 8);
         verify(conversationService, never()).listMessages(any());
-        verify(skillManageTool, never()).skillManageAs(eq(SkillOrigin.AGENT), any(), any(), any(), any(), any(), any(), any());
+        verify(skillManageTool, never()).learnAs(eq(SkillOrigin.AGENT), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -119,7 +120,7 @@ class SkillReflectionServiceTest {
         when(conversationService.listMessages("conv-1")).thenReturn(transcriptWithTurns(1));
         service.maybeReflect(1L, "conv-1", 8);
         verify(agentGraphBuilder, never()).buildRuntimeChatModel(any());
-        verify(skillManageTool, never()).skillManageAs(eq(SkillOrigin.AGENT), any(), any(), any(), any(), any(), any(), any());
+        verify(skillManageTool, never()).learnAs(eq(SkillOrigin.AGENT), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -130,13 +131,13 @@ class SkillReflectionServiceTest {
         when(conversationService.listMessages("conv-1")).thenReturn(transcriptWithTurns(3));
         stubLlm("[{\"action\":\"create\",\"name\":\"spring-scaffold\",\"reason\":\"reusable\","
                 + "\"content\":\"---\\nname: spring-scaffold\\n---\\n# X\"}]");
-        when(skillManageTool.skillManageAs(eq(SkillOrigin.AGENT), any(), any(), any(), any(), any(), any(), any()))
-                .thenReturn("Skill 'spring-scaffold' created successfully (security scan: PASSED).");
+        when(skillManageTool.learnAs(eq(SkillOrigin.AGENT), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new SkillLearningResult(SkillLearningResult.Status.APPLIED, "created"));
 
         service.maybeReflect(1L, "conv-1", 8);
 
         verify(skillManageTool, times(1))
-                .skillManageAs(eq(SkillOrigin.AGENT), eq("create"), eq("spring-scaffold"), any(), any(), any(), any(), any());
+                .learnAs(eq(SkillOrigin.AGENT), eq("create"), eq("spring-scaffold"), any(), any(), any(), any());
     }
 
     @Test
@@ -149,7 +150,7 @@ class SkillReflectionServiceTest {
 
         service.maybeReflect(1L, "conv-1", 8);
 
-        verify(skillManageTool, never()).skillManageAs(eq(SkillOrigin.AGENT), any(), any(), any(), any(), any(), any(), any());
+        verify(skillManageTool, never()).learnAs(eq(SkillOrigin.AGENT), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -163,12 +164,27 @@ class SkillReflectionServiceTest {
         stubLlm("[{\"action\":\"create\",\"name\":\"s1\"," + body + "},"
                 + "{\"action\":\"create\",\"name\":\"s2\"," + body + "},"
                 + "{\"action\":\"create\",\"name\":\"s3\"," + body + "}]");
-        when(skillManageTool.skillManageAs(eq(SkillOrigin.AGENT), any(), any(), any(), any(), any(), any(), any()))
-                .thenReturn("created successfully");
+        when(skillManageTool.learnAs(eq(SkillOrigin.AGENT), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new SkillLearningResult(SkillLearningResult.Status.APPLIED, "created"));
 
         service.maybeReflect(1L, "conv-1", 8);
 
-        verify(skillManageTool, times(2)).skillManageAs(eq(SkillOrigin.AGENT), any(), any(), any(), any(), any(), any(), any());
+        verify(skillManageTool, times(2)).learnAs(eq(SkillOrigin.AGENT), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void deferredActionsStillConsumeAttemptLimit() {
+        properties.setMaxActionsPerRun(1);
+        when(conversationService.listMessages("conv-1")).thenReturn(transcriptWithTurns(3));
+        stubLlm("[{\"action\":\"create\",\"name\":\"s1\",\"content\":\"workflow\"},"
+                + "{\"action\":\"create\",\"name\":\"s2\",\"content\":\"workflow\"}]");
+        when(skillManageTool.learnAs(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new SkillLearningResult(SkillLearningResult.Status.DEFERRED, "budget reached"));
+
+        service.maybeReflect(1L, "conv-1", 8);
+
+        verify(skillManageTool, times(1)).learnAs(any(), any(), any(), any(), any(), any(), any());
+        verify(skillManageTool, never()).skillManageAs(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -224,18 +240,19 @@ class SkillReflectionServiceTest {
         when(conversationService.listMessages("conv-1")).thenReturn(transcriptWithTurns(3));
         stubLlm("[{\"action\":\"create\",\"name\":\"scoped\","
                 + "\"content\":\"---\\nname: scoped\\n---\\n# Scoped\"}]");
-        when(skillManageTool.skill_manage(any(), any(), any(), any(), any(), any(), any()))
+        when(skillManageTool.learnAs(any(), any(), any(), any(), any(), any(), any()))
                 .thenAnswer(invocation -> {
                     org.springframework.ai.chat.model.ToolContext ctx = invocation.getArgument(6);
                     vip.mate.agent.context.ChatOrigin origin =
                             vip.mate.agent.context.ChatOrigin.from(ctx);
                     org.junit.jupiter.api.Assertions.assertEquals(7L, origin.workspaceId());
-                    return "created successfully";
+                    return new SkillLearningResult(SkillLearningResult.Status.APPLIED, "created");
                 });
 
         service.maybeReflect(1L, "conv-1", 8);
 
         verify(skillService).listEnabledSkills(7L);
+        verify(skillManageTool).learnAs(eq(SkillOrigin.AGENT), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -243,7 +260,7 @@ class SkillReflectionServiceTest {
     void rejectsMismatchedConversation() {
         service.maybeReflect(99L, "conv-1", 8);
         verify(conversationService, never()).listMessages(any());
-        verify(skillManageTool, never()).skill_manage(any(), any(), any(), any(), any(), any(), any());
+        verify(skillManageTool, never()).learnAs(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -255,7 +272,7 @@ class SkillReflectionServiceTest {
 
         service.maybeReflect(1L, "conv-1", 8);
 
-        verify(skillManageTool, never()).skill_manage(any(), any(), any(), any(), any(), any(), any());
+        verify(skillManageTool, never()).learnAs(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -280,6 +297,6 @@ class SkillReflectionServiceTest {
 
         service.maybeReflect(1L, "conv-1", 8);
 
-        verify(skillManageTool, never()).skill_manage(any(), any(), any(), any(), any(), any(), any());
+        verify(skillManageTool, never()).learnAs(any(), any(), any(), any(), any(), any(), any());
     }
 }
