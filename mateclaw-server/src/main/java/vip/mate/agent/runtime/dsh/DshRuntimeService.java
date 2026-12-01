@@ -4,6 +4,7 @@ import java.util.concurrent.TimeUnit;
 import java.io.Closeable;
 import java.time.Duration;
 import java.time.Instant;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import reactor.core.publisher.Mono;
 import vip.mate.workspace.core.service.MemberFileIsolation;
@@ -81,7 +82,7 @@ public class DshRuntimeService implements AgentRuntimeProvider {
 
     private DshProcessSupervisor processSupervisor = new DshProcessSupervisor("native", "docker", "", new ObjectMapper());
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public void setProcessSupervisor(DshProcessSupervisor supervisor) { this.processSupervisor = supervisor; }
 
     private DshRuntimeConfiguration runtimeConfig() {

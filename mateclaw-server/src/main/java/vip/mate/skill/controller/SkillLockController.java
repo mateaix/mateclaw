@@ -1,6 +1,7 @@
 package vip.mate.skill.controller;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 import vip.mate.audit.service.AuditEventService;
 import vip.mate.common.result.R;
@@ -16,7 +17,7 @@ public class SkillLockController {
     private final SkillEvolutionPolicy policy;
     private final AuditEventService audit;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private vip.mate.skill.service.SkillEvolutionSuggestionService suggestions;
 
     @GetMapping("/{id}/suggestions")

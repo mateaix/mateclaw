@@ -7,6 +7,8 @@ import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -198,8 +200,8 @@ class SkillEvolutionApplyRollbackTest {
         assertEquals("locked protocol", Files.readString(victim.resolve("SKILL.md")));
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"foreground", "unlimited", "service", "installer"})
+    @ParameterizedTest
+    @ValueSource(strings = {"foreground", "unlimited", "service", "installer"})
     void allCreatorsWaitForAbsentNameRecoveryBeforeCommitting(String entry) throws Exception {
         if ("unlimited".equals(entry)) {
             var unlimited = new vip.mate.skill.lifecycle.SkillLifecycleProperties();
@@ -297,8 +299,8 @@ class SkillEvolutionApplyRollbackTest {
         assertEquals("protected", Files.readString(victim));
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void failedManualCandidateCasRestoresDiskAndCanonicalRow(boolean existing) throws Exception {
         Path created = root.getParent().resolve("learned");
         if (existing) {
@@ -338,8 +340,8 @@ class SkillEvolutionApplyRollbackTest {
         else assertFalse(Files.exists(created.resolve("SKILL.md")));
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"manual-absent", "manual-existing", "service-absent", "service-existing", "installer-absent", "installer-existing"})
+    @ParameterizedTest
+    @ValueSource(strings = {"manual-absent", "manual-existing", "service-absent", "service-existing", "installer-absent", "installer-existing"})
     void failedForegroundCreateRestoresDiskProjectionAndCanonicalRow(String entry) throws Exception {
         Path created = root.getParent().resolve("learned");
         boolean existing = entry.endsWith("existing");

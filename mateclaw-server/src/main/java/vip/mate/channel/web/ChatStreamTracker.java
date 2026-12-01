@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationContext;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import reactor.core.Disposable;
@@ -2075,7 +2076,7 @@ public class ChatStreamTracker {
      * 5+ 分钟）会按时清理。可通过 property
      * {@code mateclaw.sse.idle-timeout-minutes} 调整。
      */
-    @org.springframework.beans.factory.annotation.Value("${mateclaw.sse.idle-timeout-minutes:30}")
+    @Value("${mateclaw.sse.idle-timeout-minutes:30}")
     private int idleTimeoutMinutes = 30;
 
     /**
@@ -2093,7 +2094,7 @@ public class ChatStreamTracker {
      * The orphan bucket specifically catches "alive but nobody's watching",
      * which the idle watchdog cannot see.
      */
-    @org.springframework.beans.factory.annotation.Value("${mateclaw.webchat.orphan-grace-sec:120}")
+    @Value("${mateclaw.webchat.orphan-grace-sec:120}")
     private int orphanGraceSeconds = 120;
 
     /**
@@ -2163,7 +2164,7 @@ public class ChatStreamTracker {
      * - 订阅者清零超过 {@link #orphanGraceSeconds} 且仍在运行的孤儿 →
      *   移除（webchat 无重连端点，运行对调用方不可见不可达，见 #587）
      */
-    @org.springframework.scheduling.annotation.Scheduled(
+    @Scheduled(
             fixedDelay = STALE_RUN_SWEEP_INTERVAL_MS)
     public void cleanupStaleRuns() {
         long now = System.currentTimeMillis();

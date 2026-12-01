@@ -4,6 +4,7 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import vip.mate.skill.acp.AcpSkillBridge;
@@ -69,7 +70,7 @@ public class SkillRuntimeService {
      * {@code load_skill} (which is also unregistered upstream). Field-initialised
      * to true so non-Spring unit construction keeps the default behavior.
      */
-    @org.springframework.beans.factory.annotation.Value(
+    @Value(
             "${mateclaw.skill.disclosure.load-skill-tool.enabled:true}")
     private boolean loadSkillToolEnabled = true;
 

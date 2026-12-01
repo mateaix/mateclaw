@@ -6,6 +6,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.aop.framework.ProxyFactory;
@@ -205,8 +206,8 @@ class WorkerDecisionTransactionTest {
         return JSONUtil.toJsonStr(java.util.Map.of("status", "COMPLETED", "result", result, "evidence", "measured"));
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.EnumSource(value = DecisionMode.class, names = {"SHADOW", "ACTIVE"})
+    @ParameterizedTest
+    @EnumSource(value = DecisionMode.class, names = {"SHADOW", "ACTIVE"})
     void structuredBlockNeverCompletesOrEntersReview(DecisionMode mode) throws Exception {
         properties.setMode(mode);
         jdbc.update("UPDATE mate_team_task SET require_approval=TRUE WHERE id=1");

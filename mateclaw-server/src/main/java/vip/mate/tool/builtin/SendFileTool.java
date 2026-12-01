@@ -2,6 +2,7 @@ package vip.mate.tool.builtin;
 
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
@@ -30,7 +31,7 @@ import java.util.Map;
  */
 @Slf4j
 @Component
-@lombok.RequiredArgsConstructor
+@RequiredArgsConstructor
 public class SendFileTool {
 
     private final GeneratedFileCache cache;

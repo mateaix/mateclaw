@@ -4,10 +4,12 @@ import vip.mate.workspace.core.service.MemberFileIsolation;
 import vip.mate.workspace.core.service.MemberFileAccess;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import vip.mate.i18n.I18nService;
@@ -34,9 +36,9 @@ import java.nio.file.Path;
  */
 @Slf4j
 @Component
-@lombok.RequiredArgsConstructor
+@RequiredArgsConstructor
 public class WriteFileTool {
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private vip.mate.skill.service.SkillMutationPathPolicy skillPaths;
 
 

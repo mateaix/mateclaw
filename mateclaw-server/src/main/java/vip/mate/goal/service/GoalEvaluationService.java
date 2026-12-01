@@ -18,6 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
 import org.springframework.ai.evaluation.EvaluationRequest;
 import org.springframework.ai.evaluation.EvaluationResponse;
 import org.springframework.ai.evaluation.Evaluator;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.retry.support.RetryTemplate;
 import org.springframework.stereotype.Service;
 import vip.mate.goal.config.GoalProperties;
@@ -75,7 +76,7 @@ public class GoalEvaluationService implements Evaluator {
     private static final int MAX_OUTPUT_TOKENS = 2000;
     private static final int ENABLED_OUTPUT_TOKENS = 4096;
     private vip.mate.decision.config.DecisionProperties decisionProperties;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     public void setDecisionProperties(vip.mate.decision.config.DecisionProperties properties) {
         this.decisionProperties = properties;
     }

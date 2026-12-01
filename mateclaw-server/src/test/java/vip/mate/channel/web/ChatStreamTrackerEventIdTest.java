@@ -2,6 +2,8 @@ package vip.mate.channel.web;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -18,8 +20,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ChatStreamTrackerEventIdTest {
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void continuationStateAfterSegmentCompletionIsAvailableOnReconnect(boolean fenced) {
         ChatStreamTracker tracker = new ChatStreamTracker(new ObjectMapper());
         var handle = tracker.register("goal-channel");

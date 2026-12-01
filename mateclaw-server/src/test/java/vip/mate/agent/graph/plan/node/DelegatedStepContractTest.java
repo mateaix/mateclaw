@@ -3,6 +3,8 @@ package vip.mate.agent.graph.plan.node;
 import vip.mate.agent.runtime.state.RunState;
 import vip.mate.agent.runtime.plan.ExplicitPlanRuntime;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import vip.mate.agent.graph.plan.edge.StepProgressDispatcher;
 import vip.mate.agent.graph.plan.state.PlanStateKeys;
@@ -83,8 +85,8 @@ class DelegatedStepContractTest {
         assertTrue(task.getValue().contains("truncated"));
         assertTrue(task.getValue().contains("95%"));
     }
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {
+    @ParameterizedTest
+    @ValueSource(strings = {
         "null", "[]", "{}", "{\"status\":true,\"result\":\"ok\",\"evidence\":\"test\"}",
         "{\"status\":\"UNKNOWN\",\"result\":\"ok\",\"evidence\":\"test\"}",
         "{\"status\":\"COMPLETED\",\"result\":\"ok\",\"evidence\":\"test\"} {}",

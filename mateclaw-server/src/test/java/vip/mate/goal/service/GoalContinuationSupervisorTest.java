@@ -10,6 +10,8 @@ import vip.mate.goal.model.GoalContinuationDecision.Action;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import vip.mate.agent.runtime.RunningConversationRegistry;
 import vip.mate.channel.web.ChatStreamTracker;
 import vip.mate.goal.config.GoalProperties;
@@ -113,8 +115,8 @@ class GoalContinuationSupervisorTest {
         verify(coordinator,times(3)).settle(eq(claimed),isA(SegmentOutcome.Continue.class),eq(now));
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({
+    @ParameterizedTest
+    @CsvSource({
         "retry,restart_recovery,previous-attempt,true",
         "running,legacy,,true",
         "retry,evaluation_unavailable,,false"

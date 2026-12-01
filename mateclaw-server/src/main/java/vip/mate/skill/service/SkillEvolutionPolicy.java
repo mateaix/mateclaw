@@ -1,6 +1,7 @@
 package vip.mate.skill.service;
 
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import vip.mate.exception.MateClawException;
@@ -26,7 +27,7 @@ public class SkillEvolutionPolicy {
     private vip.mate.workspace.core.repository.WorkspaceMapper workspaces;
     private vip.mate.audit.repository.AuditEventMapper audit;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public void configureLearningBudget(vip.mate.skill.lifecycle.SkillLifecycleProperties properties,
             vip.mate.workspace.core.repository.WorkspaceMapper workspaces,
             vip.mate.audit.repository.AuditEventMapper audit) {

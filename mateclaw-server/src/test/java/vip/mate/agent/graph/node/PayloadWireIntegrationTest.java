@@ -3,6 +3,7 @@ package vip.mate.agent.graph.node;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.messages.*;
@@ -134,7 +135,7 @@ class PayloadWireIntegrationTest {
             } else assertEquals(mode.equals("recover")?"verified result":"[错误] "+PayloadReduction.INCOMPLETE,output.get(FINAL_ANSWER));
         } finally { server.stop(0); }
     }
-    @org.junit.jupiter.api.Test
+    @Test
     void historicalMedia413RecoveryShrinksRealHttpBodyAndKeepsCurrentAttachment() throws Exception {
         var bodies = Collections.synchronizedList(new ArrayList<byte[]>());
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

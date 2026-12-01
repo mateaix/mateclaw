@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
@@ -19,6 +20,7 @@ import vip.mate.skill.runtime.SkillValidationResult;
 import vip.mate.skill.service.SkillFileService;
 import vip.mate.skill.service.SkillService;
 import vip.mate.skill.workspace.SkillWorkspaceManager;
+import vip.mate.tool.ConcurrencyUnsafe;
 
 import java.util.regex.Pattern;
 
@@ -51,10 +53,10 @@ public class SkillManageTool {
 
     private vip.mate.skill.service.SkillEvolutionPolicy evolutionPolicy;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public void setEvolutionPolicy(vip.mate.skill.service.SkillEvolutionPolicy policy) { this.evolutionPolicy = policy; }
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private vip.mate.skill.service.SkillEvolutionSuggestionService suggestions;
 
     /** Skill 名称格式：小写字母/数字/连字符/下划线/点，首字符必须是字母或数字 */
@@ -69,7 +71,7 @@ public class SkillManageTool {
     private static final Pattern SECRET_PATTERN = Pattern.compile(
             "(?i)(bearer\\s+[a-z0-9._~+/-]{12,}|(?:api[_-]?key|password|passwd|secret|token)\\s*[:=]\\s*[^\\s,;]{6,}|sk-[a-z0-9_-]{12,})");
 
-    @vip.mate.tool.ConcurrencyUnsafe("create/edit/patch/delete on the shared skill registry; concurrent ops on the same skill name race")
+    @ConcurrencyUnsafe("create/edit/patch/delete on the shared skill registry; concurrent ops on the same skill name race")
     @Tool(description = """
         Manage the canonical SKILL.md content for a reusable skill: create, edit, patch,
         or delete the skill itself (its body, version, description, frontmatter).

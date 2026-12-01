@@ -3,6 +3,7 @@ package vip.mate.skill.runtime;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import vip.mate.skill.model.SkillEntity;
 import vip.mate.skill.repository.SkillMapper;
@@ -66,7 +67,7 @@ public class SkillContentReconciler {
 
     private final SkillMapper skillMapper;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private vip.mate.skill.service.SkillEvolutionPolicy evolutionPolicy;
 
     /** What the reconciliation pass did. */

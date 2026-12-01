@@ -2,6 +2,9 @@ package vip.mate.agent.graph.node;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -87,8 +90,8 @@ class ReasoningNodeFinalizationTest {
             assertEquals(60,stalled.get(COMPLETION_TOKENS));
         } finally {tracker.onShutdown();}
     }
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"0,answer", "0,tool", "0,exception", "48,tool"})
+    @ParameterizedTest
+    @CsvSource({"0,answer", "0,tool", "0,exception", "48,tool"})
     void truncatedPostToolDraftGetsBoundedToolFreeRecovery(int startingCalls, String recoveryOutcome) throws Exception {
         var tracker = new ChatStreamTracker(new ObjectMapper());
         try {
@@ -165,8 +168,8 @@ class ReasoningNodeFinalizationTest {
             verify(model).stream(any(Prompt.class));
         } finally {tracker.onShutdown();}
     }
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"length", "max_tokens"})
+    @ParameterizedTest
+    @ValueSource(strings = {"length", "max_tokens"})
     void outputLimitWithVisibleTextRecoversBeforeVerification(String finishReason) throws Exception {
         var tracker = new ChatStreamTracker(new ObjectMapper());
         try {
@@ -458,8 +461,8 @@ class ReasoningNodeFinalizationTest {
             assertTrue(visibleBeforeCompletion.get(), "Content must be visible before the model finishes");
         } finally {tracker.onShutdown();}
     }
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"action", "source", "wiki"})
+    @ParameterizedTest
+    @ValueSource(strings = {"action", "source", "wiki"})
     void requiredValidationStillHoldsContentWithoutConfiguredTools(String reason) throws Exception {
         var tracker = new ChatStreamTracker(new ObjectMapper());
         try {

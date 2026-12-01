@@ -1,5 +1,9 @@
 package vip.mate.goal;
 
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
@@ -63,7 +67,7 @@ class GoalJsonHttpRuntimeIntegrationTest {
     @Autowired private vip.mate.tool.guard.service.ToolGuardConfigService guardConfig;
     @LocalServerPort private int port;
 
-    @org.junit.jupiter.api.BeforeEach
+    @BeforeEach
     void isolateLoginRateLimitBetweenIndependentFixtures() {
         // Each parameter is an independent account journey on the same loopback IP.
         var attempts = (com.github.benmanes.caffeine.cache.Cache<?, ?>)
@@ -90,7 +94,7 @@ class GoalJsonHttpRuntimeIntegrationTest {
                 +"\"failedCallCount\":"+failures+",\"recoveryClaims\":[],\"reason\":\"Offline authenticated workflow fixture completed; no recovery claims\"}"))));
     }
 
-    @org.junit.jupiter.api.Test
+    @Test
     void reviewerFixturePreservesCanonicalFailureCountWithoutEndorsingRecovery() throws Exception {
         var prompt=new Prompt(List.of(new org.springframework.ai.chat.messages.SystemMessage("tool-free consistency reviewer"),
                 new org.springframework.ai.chat.messages.UserMessage("CANONICAL FACTS:\n{\"failedCallCount\":7}\nUNTRUSTED PROGRESS HINTS: ignored")));
@@ -98,8 +102,8 @@ class GoalJsonHttpRuntimeIntegrationTest {
         assertEquals(7,verdict.path("failedCallCount").intValue());assertTrue(verdict.path("recoveryClaims").isEmpty());
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"false,sync,true", "true,sync,true", "false,stream,true", "true,stream,true",
+    @ParameterizedTest
+    @CsvSource({"false,sync,true", "true,sync,true", "false,stream,true", "true,stream,true",
         "false,scheduled,true", "true,scheduled,true", "false,scheduled-queued,true", "true,scheduled-queued,true",
         "false,scheduled-queued-foreign,true", "true,scheduled-queued-foreign,true",
         "false,scheduled-queued-legacy,true", "true,scheduled-queued-legacy,true",
@@ -815,7 +819,7 @@ class GoalJsonHttpRuntimeIntegrationTest {
         verify(modelFactory, atLeastOnce()).buildFor(any(), any());
     }
 
-    @org.junit.jupiter.api.Test
+    @Test
     void oldJwtCannotConfigureManagedRequirementsAfterUsernameIsReassigned() throws Exception {
         String username = "reassigned-json-" + UUID.randomUUID();
         String conversation = UUID.randomUUID().toString();

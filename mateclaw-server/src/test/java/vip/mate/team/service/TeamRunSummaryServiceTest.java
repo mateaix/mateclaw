@@ -1,5 +1,6 @@
 package vip.mate.team.service;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -169,7 +170,7 @@ class TeamRunSummaryServiceTest {
         service.finalizeRun(20L);
         verify(runService).markFinalized(eq(20L), eq(30L), anyString(), eq("fallback"), eq("model_timeout"), isNull());
     }
-    @org.junit.jupiter.api.AfterEach void cleanup() { service.close(); }
+    @AfterEach void cleanup() { service.close(); }
     @Test void promptHasTotalBudgetTailAndRetrievalReferences() {
         task.setResult("HEAD-" + "x".repeat(100000) + "-TAIL");
         String prompt = TeamRunSummaryService.taskEvidence(List.of(task));

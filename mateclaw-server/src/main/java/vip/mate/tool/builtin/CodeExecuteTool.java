@@ -20,6 +20,7 @@ import vip.mate.skill.runtime.SkillRuntimeService;
 import vip.mate.skill.runtime.SkillScriptExecutionService;
 import vip.mate.skill.runtime.model.ResolvedSkill;
 import vip.mate.skill.secret.SkillSecretService;
+import vip.mate.tool.ConcurrencyUnsafe;
 import vip.mate.tool.document.GeneratedFileCache;
 import vip.mate.tool.document.WorkspaceArtifactSurfacer;
 import vip.mate.tool.guard.WorkspacePathGuard;
@@ -59,7 +60,7 @@ import java.util.Set;
 @Component
 @RequiredArgsConstructor
 public class CodeExecuteTool {
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private vip.mate.skill.service.SkillMutationPathPolicy skillPaths;
 
 
@@ -77,7 +78,7 @@ public class CodeExecuteTool {
     @Autowired
     private AgentBindingResolver agentBindingResolver;
 
-    @vip.mate.tool.ConcurrencyUnsafe("code execution can have arbitrary side effects on the host process and filesystem")
+    @ConcurrencyUnsafe("code execution can have arbitrary side effects on the host process and filesystem")
     @Tool(name = "execute_code", description = """
         Execute a snippet of code you write, in python, bash, or node.
         Use this to act on a skill whose SKILL.md describes steps but ships no runnable script:

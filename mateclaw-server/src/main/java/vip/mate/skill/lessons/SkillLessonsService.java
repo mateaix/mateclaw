@@ -2,6 +2,7 @@ package vip.mate.skill.lessons;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import vip.mate.skill.lessons.event.SkillLessonWrittenEvent;
@@ -34,12 +35,12 @@ public class SkillLessonsService {
 
     private vip.mate.skill.service.SkillEvolutionPolicy evolutionPolicy;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public void setEvolutionPolicy(vip.mate.skill.service.SkillEvolutionPolicy policy) { this.evolutionPolicy = policy; }
 
     private vip.mate.skill.service.SkillMutationPathPolicy mutationPaths;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public void setMutationPaths(vip.mate.skill.service.SkillMutationPathPolicy paths) { this.mutationPaths = paths; }
 
     public record LessonEntry(String id, String heading, String content, boolean deletable) {}

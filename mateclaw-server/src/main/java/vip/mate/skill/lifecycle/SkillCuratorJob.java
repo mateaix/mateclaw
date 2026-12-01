@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Component;
@@ -65,7 +66,7 @@ public class SkillCuratorJob {
 
     private vip.mate.skill.service.SkillEvolutionPolicy evolutionPolicy;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public void setEvolutionPolicy(vip.mate.skill.service.SkillEvolutionPolicy policy) { this.evolutionPolicy = policy; }
 
     @Scheduled(cron = "${mateclaw.skill.curator.cron:0 0 2 * * *}")

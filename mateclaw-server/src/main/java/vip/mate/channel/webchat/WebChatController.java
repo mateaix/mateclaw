@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.AllArgsConstructor;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -2104,7 +2106,7 @@ public class WebChatController {
 
     // ==================== 请求体 ====================
 
-    @lombok.Data
+    @Data
     public static class WebChatRequest {
         private String message;
         private String visitorId;
@@ -2132,8 +2134,8 @@ public class WebChatController {
     }
 
     /** Compact view of one of a visitor's conversation threads. */
-    @lombok.Data
-    @lombok.AllArgsConstructor
+    @Data
+    @AllArgsConstructor
     public static class WebChatSessionView {
         /** null for the visitor's default (no-session) thread. */
         private String sessionId;
@@ -2155,7 +2157,7 @@ public class WebChatController {
      * omits SKILL.md content, config JSON, scan results and other internal
      * columns: those never leave the admin console.
      */
-    @lombok.Data
+    @Data
     public static class WebChatSkillView {
         private Long id;
         /** Immutable slug the LLM takes as {@code load_skill(name=…)}; this is what the slash picker must splice into the directive text. */
@@ -2186,7 +2188,7 @@ public class WebChatController {
      * content / embedding / sourceRawIds / outgoingLinks — those stay
      * admin-console-only.
      */
-    @lombok.Data
+    @Data
     public static class WebChatWikiPageView {
         private Long kbId;
         private String kbName;
@@ -2210,7 +2212,7 @@ public class WebChatController {
     }
 
     /** Body for {@code POST /sessions} — explicitly create an empty thread. */
-    @lombok.Data
+    @Data
     public static class WebChatCreateSessionRequest {
         /** Optional; server mints a UUID when absent (same convention as /stream). */
         private String visitorId;

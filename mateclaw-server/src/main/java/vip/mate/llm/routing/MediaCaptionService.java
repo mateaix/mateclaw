@@ -6,6 +6,7 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.content.Media;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.retry.support.RetryTemplate;
 import org.springframework.stereotype.Service;
@@ -44,7 +45,7 @@ public class MediaCaptionService {
     private final RetryTemplate retryTemplate;
     private ChatUploadLocationResolver uploadLocationResolver;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public void setUploadLocationResolver(ChatUploadLocationResolver resolver) {
         this.uploadLocationResolver = resolver;
     }

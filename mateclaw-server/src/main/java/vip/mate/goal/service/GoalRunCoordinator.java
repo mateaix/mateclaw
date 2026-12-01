@@ -26,7 +26,7 @@ public class GoalRunCoordinator {
     private final GoalProperties properties;
     private final java.time.Clock clock;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public GoalRunCoordinator(GoalContinuationStore continuations,GoalAttemptStore attempts,GoalService goals,
                               GoalProperties properties) {
         this(continuations, attempts, goals, properties, java.time.Clock.systemDefaultZone());

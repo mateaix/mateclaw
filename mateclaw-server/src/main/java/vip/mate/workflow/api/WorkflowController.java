@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -45,9 +46,9 @@ public class WorkflowController {
     /** Optional — only present when the LLM module is wired (production).
      *  Tests that don't boot the chat-model factory get a null and the
      *  /draft/generate endpoint returns 503 instead of crashing. */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     private vip.mate.workflow.draftgen.WorkflowDraftGenerator draftGenerator;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     private vip.mate.workflow.draftgen.WorkflowDraftTemplateLibrary draftTemplates;
 
     @Operation(summary = "List workflows in the workspace")

@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import vip.mate.agent.context.ChatOrigin;
@@ -18,6 +19,7 @@ import vip.mate.goal.model.GoalEntity;
 import vip.mate.goal.model.GoalEvaluationResult;
 import vip.mate.goal.model.GoalStatus;
 import vip.mate.goal.service.GoalService;
+import vip.mate.tool.ConcurrencyUnsafe;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -44,7 +46,7 @@ public class GoalManagementTool {
     private final ChatStreamTracker streamTracker;
     private vip.mate.decision.config.DecisionProperties decisionProperties;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     public void setDecisionProperties(vip.mate.decision.config.DecisionProperties properties) {
         this.decisionProperties = properties;
     }
@@ -288,7 +290,7 @@ public class GoalManagementTool {
             complete the goal or bypass approval, evidence, or budget checks. Report resumed
             only after this tool returns status=active; never claim completion from prose.
             """)
-    @vip.mate.tool.ConcurrencyUnsafe("mutates goal state; serialize with status reads and other lifecycle tools")
+    @ConcurrencyUnsafe("mutates goal state; serialize with status reads and other lifecycle tools")
     public String resumeGoal(@Nullable ToolContext ctx) {
         if (!properties.isEnabled()) return errorJson("Goal subsystem is disabled");
         ChatOrigin origin = ChatOrigin.from(ctx);

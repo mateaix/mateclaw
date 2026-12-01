@@ -3,6 +3,7 @@ package vip.mate.goal.service;
 import org.h2.jdbcx.JdbcDataSource;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import vip.mate.decision.config.DecisionProperties;
@@ -35,7 +36,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-@org.junit.jupiter.api.parallel.Isolated
+@Isolated
 class GoalRunCoordinatorTest {
     JdbcTemplate jdbc;
     GoalContinuationStore continuations;
@@ -258,8 +259,8 @@ class GoalRunCoordinatorTest {
         assertTrue(coordinator.settle(second,new SegmentOutcome.Continue("unfinished"),secondStart));
         assertEquals(secondStart.plusSeconds(600),continuations.get(1L).nextRunAt());
     }
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"2026-11-01T05:59:50Z", "2026-11-01T06:00:10Z"})
+    @ParameterizedTest
+    @ValueSource(strings = {"2026-11-01T05:59:50Z", "2026-11-01T06:00:10Z"})
     void leaseDurationStaysSixtyRealSecondsAcrossDstRollback(String timestamp) {
         java.util.TimeZone previous = java.util.TimeZone.getDefault();
         try {

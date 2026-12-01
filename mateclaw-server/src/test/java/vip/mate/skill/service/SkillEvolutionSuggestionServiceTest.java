@@ -1,4 +1,5 @@
 package vip.mate.skill.service;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 class SkillEvolutionSuggestionServiceTest {
@@ -8,7 +9,7 @@ class SkillEvolutionSuggestionServiceTest {
  private vip.mate.skill.model.SkillEntity skill;
  private org.springframework.jdbc.core.JdbcTemplate jdbc;
  private vip.mate.tool.builtin.SkillManageTool tool;
- @org.junit.jupiter.api.BeforeEach void setup() throws Exception {
+ @BeforeEach void setup() throws Exception {
   var source = new org.h2.jdbcx.JdbcDataSource();
   source.setURL("jdbc:h2:mem:suggestions_" + java.util.UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
   jdbc = new org.springframework.jdbc.core.JdbcTemplate(source);

@@ -2,12 +2,15 @@ package vip.mate.tool.builtin;
 
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
+import vip.mate.tool.ConcurrencyUnsafe;
 import vip.mate.tool.document.GeneratedFileCache;
 import vip.mate.execution.evidence.service.ExecutionObservationSink;
 import vip.mate.tool.document.WorkspaceArtifactSurfacer;
@@ -41,16 +44,16 @@ import java.util.function.Predicate;
  */
 @Slf4j
 @Component
-@lombok.RequiredArgsConstructor
+@RequiredArgsConstructor
 public class ShellExecuteTool {
 
     private final vip.mate.i18n.I18nService i18n;
     private final GeneratedFileCache generatedFileCache;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private vip.mate.tool.sandbox.MemberSandboxExecutor memberSandboxExecutor;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private vip.mate.skill.service.SkillMutationPathPolicy skillPaths;
 
     private static final int DEFAULT_TIMEOUT_SECONDS = 60;
@@ -58,7 +61,7 @@ public class ShellExecuteTool {
     private static final boolean IS_WINDOWS = System.getProperty("os.name", "")
             .toLowerCase(Locale.ROOT).contains("win");
 
-    @vip.mate.tool.ConcurrencyUnsafe("shell command execution can mutate global state in ways the executor can't reason about")
+    @ConcurrencyUnsafe("shell command execution can mutate global state in ways the executor can't reason about")
     @Tool(name = "execute_shell_command", description = "Execute a shell command on the local server. Uses cmd.exe on Windows and /bin/sh on Linux/macOS. "
             + "Dangerous operations trigger security approval. Provide a concise intent title in the conversation language. "
             + "Returns exitCode, stdout, stderr, timedOut and generatedFiles download links; echo those links for generated files.")

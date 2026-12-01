@@ -3,6 +3,7 @@ package vip.mate.agent.controller;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.Authentication;
@@ -298,13 +299,13 @@ public class AgentController {
         return R.ok(agentService.getAgentState(id));
     }
 
-    @lombok.Data
+    @Data
     public static class ChatRequest {
         private String message;
         private String conversationId = "default";
     }
 
-    @lombok.Data
+    @Data
     public static class GenerateRequest {
         private String requirement;
     }

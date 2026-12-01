@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -146,8 +148,8 @@ class GoalRecoveryServiceTest {
         assertEquals(old.attempt().id(),continuations.get(1L).currentAttemptId());
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void legacyLeaseMigrationExpiresOwnersButPreservesRecoverySafety(boolean uncertain) {
         var old = coordinator.claim(continuations.get(1L), goal, now);
         assertTrue(coordinator.markRunning(old, now));

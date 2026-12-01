@@ -20,6 +20,8 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.retry.support.RetryTemplate;
 import org.springframework.stereotype.Component;
 import vip.mate.agent.graph.StateGraphReActAgent;
@@ -102,7 +104,7 @@ public class AgentGraphBuilder {
     private vip.mate.team.service.TeamCoordinatorPolicy coordinatorPolicy;
 
     private final ToolRegistry toolRegistry;
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private vip.mate.tool.mcp.runtime.McpWorkspaceAccess mcpWorkspaceAccess;
     private final AgentBindingService agentBindingService;
     private final SkillService skillService;
@@ -111,7 +113,7 @@ public class AgentGraphBuilder {
     private final vip.mate.agent.progress.ProgressLedgerService progressLedgerService;
 
     /** Escape hatch: when false, the load_skill meta tool is not advertised. */
-    @org.springframework.beans.factory.annotation.Value(
+    @Value(
             "${mateclaw.skill.disclosure.load-skill-tool.enabled:true}")
     private boolean loadSkillToolEnabled;
 
@@ -130,7 +132,7 @@ public class AgentGraphBuilder {
     }
 
     /** Escape hatch: when false, the final answer is sent verbatim without Markdown normalization. */
-    @org.springframework.beans.factory.annotation.Value(
+    @Value(
             "${mate.agent.markdown-normalize-enabled:true}")
     private boolean markdownNormalizeEnabled;
     private final ConversationService conversationService;
@@ -252,16 +254,16 @@ public class AgentGraphBuilder {
     // @Lazy on the injection point: inject a lazy-resolution proxy so the
     // AgentService ⇆ AgentGraphBuilder cycle is broken at bean-creation time
     // (the real bean is resolved on first use, when the graph is built).
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setAgentService(@org.springframework.context.annotation.Lazy AgentService agentService) {
+    @Autowired(required = false)
+    public void setAgentService(@Lazy AgentService agentService) {
         this.agentService = agentService;
     }
 
     private vip.mate.tool.builtin.DelegateAgentTool delegateAgentTool;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     public void setDelegateAgentTool(
-            @org.springframework.context.annotation.Lazy vip.mate.tool.builtin.DelegateAgentTool delegateAgentTool) {
+            @Lazy vip.mate.tool.builtin.DelegateAgentTool delegateAgentTool) {
         this.delegateAgentTool = delegateAgentTool;
     }
 

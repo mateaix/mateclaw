@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import vip.mate.exception.MateClawException;
@@ -64,7 +65,7 @@ public class SkillService {
 
     private SkillEvolutionPolicy evolutionPolicy;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public void setEvolutionPolicy(SkillEvolutionPolicy policy) { this.evolutionPolicy = policy; }
 
     /**

@@ -5,6 +5,7 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,7 +46,7 @@ public class WikiRawMaterialService {
     private final ApplicationEventPublisher eventPublisher;
     private final DocumentExtractTool documentExtractTool;
     /** Optional — wired by Spring; null in minimal test harnesses where the cascade path is exercised separately. */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     private WikiPageService pageService;
     /** RFC-013：删除时级联清理 chunk */
     private final WikiChunkService chunkService;

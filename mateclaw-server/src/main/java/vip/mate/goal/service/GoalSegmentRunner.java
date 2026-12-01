@@ -1,6 +1,7 @@
 package vip.mate.goal.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import reactor.core.Disposable;
 import vip.mate.agent.AgentService;
@@ -48,11 +49,11 @@ public class GoalSegmentRunner {
         volatile boolean interactive;
         Worker(String conversationId) { this.conversationId=conversationId; }
     }
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private GoalService goals;
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private GoalRunCoordinator coordinator;
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private GoalApprovalRunService approvalRuns;
 
     public GoalSegmentRunner(AgentService agents, ConversationService conversations,

@@ -1,8 +1,11 @@
 package vip.mate.skill.runtime;
 
 import vip.mate.workspace.core.service.MemberFileIsolation;
+import lombok.AllArgsConstructor;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -29,7 +32,7 @@ import java.util.concurrent.TimeUnit;
 @Service
 @RequiredArgsConstructor
 public class SkillScriptExecutionService {
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private vip.mate.skill.service.SkillMutationPathPolicy skillPaths;
 
 
@@ -395,8 +398,8 @@ public class SkillScriptExecutionService {
         } catch (IOException ignored) {}
     }
 
-    @lombok.Data
-    @lombok.AllArgsConstructor
+    @Data
+    @AllArgsConstructor
     public static class ScriptResult {
         private int exitCode;
         private String stdout;

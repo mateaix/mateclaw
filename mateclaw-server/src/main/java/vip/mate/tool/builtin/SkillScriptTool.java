@@ -21,6 +21,7 @@ import vip.mate.skill.runtime.SkillRuntimeService;
 import vip.mate.skill.runtime.SkillScriptExecutionService;
 import vip.mate.skill.runtime.model.ResolvedSkill;
 import vip.mate.skill.secret.SkillSecretService;
+import vip.mate.tool.ConcurrencyUnsafe;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -49,7 +50,7 @@ public class SkillScriptTool {
     @Autowired
     private AgentBindingResolver agentBindingResolver;
 
-    @vip.mate.tool.ConcurrencyUnsafe("script execution can have arbitrary side effects on the host process and filesystem")
+    @ConcurrencyUnsafe("script execution can have arbitrary side effects on the host process and filesystem")
     @Tool(description = """
         Execute a script from a skill's scripts/ directory.
         Use this when you need to run skill-provided automation or utilities.

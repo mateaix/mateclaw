@@ -1,6 +1,8 @@
 package vip.mate.tool.document;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -56,7 +58,7 @@ class GeneratedFileArtifactVersionTest {
         assertEquals(UNAVAILABLE, cache.probeDurableArtifactVersion(id, 1L, "conv", digest("report"), 1024));
     }
 
-    @org.junit.jupiter.api.condition.EnabledOnOs({org.junit.jupiter.api.condition.OS.LINUX, org.junit.jupiter.api.condition.OS.MAC})
+    @EnabledOnOs({OS.LINUX, OS.MAC})
     @Test void symbolicLinksAreNotFollowedByTheProbe() throws Exception {
         var cache = new GeneratedFileCache(root);
         String id = put(cache, "report");

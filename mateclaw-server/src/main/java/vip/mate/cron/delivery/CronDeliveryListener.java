@@ -2,6 +2,7 @@ package vip.mate.cron.delivery;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Bean;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Component;
@@ -84,7 +85,7 @@ public class CronDeliveryListener {
      * the listener and its pool live in the same module without an extra
      * {@code @Configuration} class.
      */
-    @org.springframework.context.annotation.Bean(name = "cronDeliveryExecutor")
+    @Bean(name = "cronDeliveryExecutor")
     public ThreadPoolTaskExecutor cronDeliveryExecutor() {
         ThreadPoolTaskExecutor ex = new ThreadPoolTaskExecutor();
         ex.setCorePoolSize(2);

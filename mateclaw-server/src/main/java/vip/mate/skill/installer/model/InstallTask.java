@@ -1,6 +1,8 @@
 package vip.mate.skill.installer.model;
 
+import lombok.AccessLevel;
 import lombok.Data;
+import lombok.Setter;
 
 import java.time.LocalDateTime;
 
@@ -14,7 +16,7 @@ public class InstallTask {
 
     private String taskId;
     private String bundleUrl;
-    @lombok.Setter(lombok.AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
     private volatile InstallStatus status;
     private Long workspaceId;
     private volatile String error;
@@ -23,9 +25,9 @@ public class InstallTask {
     private volatile LocalDateTime updatedAt;
 
     /** 取消标志 */
-    @lombok.Setter(lombok.AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
     private volatile boolean cancelRequested;
-    @lombok.Setter(lombok.AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
     private volatile boolean cancellable = true;
 
     public enum InstallStatus {

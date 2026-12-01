@@ -2,6 +2,7 @@ package vip.mate.skill.workspace;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
@@ -63,7 +64,7 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class BundledSkillSyncer {
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private vip.mate.skill.service.SkillEvolutionPolicy evolutionPolicy;
 
     private static final Pattern VERSION_PATTERN =

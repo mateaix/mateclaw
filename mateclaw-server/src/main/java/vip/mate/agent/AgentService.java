@@ -7,6 +7,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 import vip.mate.agent.context.ChatOrigin;
@@ -242,7 +244,7 @@ public class AgentService {
     }
 
     // Roster checks after a team-lock wait must see newly committed changes.
-    @org.springframework.transaction.annotation.Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void deleteAgent(Long id) {
         rosterLifecycle.prepareAgentDeletion(id);
         AgentEntity prior = agentMapper.selectById(id);
@@ -284,7 +286,7 @@ public class AgentService {
      * are baked into the system prompt. Owner-scoped PERSONAL memory rows are
      * injected per turn, so updating them must not force a cold agent rebuild.
      */
-    @org.springframework.context.event.EventListener
+    @EventListener
     public void onWorkspaceFileChanged(vip.mate.workspace.document.event.WorkspaceFileChangedEvent event) {
         if (event.agentId() != null && event.affectsSystemPrompt()) {
             agentInstances.remove(event.agentId());

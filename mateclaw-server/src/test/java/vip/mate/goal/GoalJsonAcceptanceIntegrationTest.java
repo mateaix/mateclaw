@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -534,7 +535,7 @@ class GoalJsonAcceptanceIntegrationTest {
     }
 
     @ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
     void currentManagedBindingsPermitBothCompletionPaths(boolean persistent, boolean automatic) {
         GoalEntity goal = goal(persistent);
         goals.appendCriterion(goal.getId(), "Produce the report", alice);
@@ -1000,7 +1001,7 @@ class GoalJsonAcceptanceIntegrationTest {
     }
 
     @ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"false,agent", "true,agent", "false,archived", "true,archived"})
+    @CsvSource({"false,agent", "true,agent", "false,archived", "true,archived"})
     void staleConversationRuntimeCannotUseManagedOperationsAfterScopeChanges(boolean scheduled, String change) {
         GoalEntity goal = goal(scheduled);
         goals.appendCriterion(goal.getId(), "report", alice);

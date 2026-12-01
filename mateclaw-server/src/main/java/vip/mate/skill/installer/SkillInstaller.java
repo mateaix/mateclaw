@@ -3,6 +3,7 @@ package vip.mate.skill.installer;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import vip.mate.skill.installer.model.*;
 import vip.mate.skill.model.SkillEntity;
@@ -43,7 +44,7 @@ public class SkillInstaller {
 
     private vip.mate.skill.service.SkillEvolutionPolicy evolutionPolicy;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public void setEvolutionPolicy(vip.mate.skill.service.SkillEvolutionPolicy policy) {
         this.evolutionPolicy = policy;
     }

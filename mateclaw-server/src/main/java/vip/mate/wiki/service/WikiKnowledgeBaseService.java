@@ -3,6 +3,8 @@ package vip.mate.wiki.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vip.mate.agent.binding.model.AgentWikiKbBinding;
@@ -50,8 +52,8 @@ public class WikiKnowledgeBaseService {
      * on a service that needs WikiPageService — handy for the older tests that
      * still wire this class manually.
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    @org.springframework.context.annotation.Lazy
+    @Autowired(required = false)
+    @Lazy
     private WikiScaffoldService scaffoldService;
 
     /**
@@ -60,7 +62,7 @@ public class WikiKnowledgeBaseService {
      * still compile and run — a {@code null} mapper means "no scoping known",
      * which falls through to the legacy workspace-wide visibility.
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     private AgentWikiKbBindingMapper kbBindingMapper;
 
     /**

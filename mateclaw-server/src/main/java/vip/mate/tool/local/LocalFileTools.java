@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import vip.mate.agent.context.ChatOrigin;
@@ -34,7 +35,7 @@ public class LocalFileTools {
     /** Writes/edits may trigger an approval dialog the user must read first. */
     private static final int APPROVAL_TIMEOUT_SECONDS = 180;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private vip.mate.skill.service.SkillMutationPathPolicy skillPaths;
     private final LocalToolBridgeService bridge;
     private final ObjectMapper objectMapper;

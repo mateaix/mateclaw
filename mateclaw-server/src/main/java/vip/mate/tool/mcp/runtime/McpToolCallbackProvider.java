@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -31,7 +32,7 @@ public class McpToolCallbackProvider implements ToolCallbackProvider {
     private final McpClientManager mcpClientManager;
     private final McpReturnDirectProperties returnDirectProperties;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private McpWorkspaceAccess workspaceAccess;
 
     @Override

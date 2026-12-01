@@ -1,6 +1,8 @@
 package vip.mate.agent;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.test.util.ReflectionTestUtils;
 import vip.mate.agent.graph.node.*;
@@ -38,8 +40,8 @@ class AgentGraphBuilderFinalizationWiringTest {
    verify(summary.constructed().getFirst()).setPrefixBudgetPlan(argThat(plan->plan.effectiveMaxTokens()==16000));
   }
  }
- @org.junit.jupiter.params.ParameterizedTest
- @org.junit.jupiter.params.provider.ValueSource(strings={"structured","replay","text"})
+ @ParameterizedTest
+ @ValueSource(strings={"structured","replay","text"})
  void actualGraphAdapterPublishesOnlyResolvedAcceptedTextMatchingFinalState(String mode) throws Exception {
   var builder=mock(AgentGraphBuilder.class,CALLS_REAL_METHODS);
   for(var field:AgentGraphBuilder.class.getDeclaredFields()) {

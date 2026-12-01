@@ -2,6 +2,7 @@ package vip.mate.channel.webchat;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.Authentication;
@@ -95,7 +96,7 @@ public class WebChatAdminController {
         return R.ok();
     }
 
-    @lombok.Data
+    @Data
     public static class RevokeVisitorRequest {
         private Long channelId;
         private String visitorId;

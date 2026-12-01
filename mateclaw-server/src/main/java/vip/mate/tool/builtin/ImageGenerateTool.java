@@ -11,6 +11,7 @@ import vip.mate.system.model.SystemSettingsDTO;
 import vip.mate.system.service.SystemSettingService;
 import vip.mate.task.AsyncTaskService;
 import vip.mate.task.model.AsyncTaskInfo;
+import vip.mate.tool.ConcurrencyUnsafe;
 import vip.mate.tool.image.*;
 
 import java.util.ArrayList;
@@ -33,7 +34,7 @@ public class ImageGenerateTool {
     private final AsyncTaskService asyncTaskService;
     private final ImageReferenceLoader imageReferenceLoader;
 
-    @vip.mate.tool.ConcurrencyUnsafe("creates async tasks and persists generated artifacts; provider rate limits also forbid parallel calls")
+    @ConcurrencyUnsafe("creates async tasks and persists generated artifacts; provider rate limits also forbid parallel calls")
     @Tool(description = "Image generation tool. Supports actions: generate (default — text-to-image, OR image-edit when "
             + "image/images parameters are set), list (show available providers/models), status (check task status). "
             + "Reference images may be local paths, http(s) URLs, data: URLs, or msg:<messageId>:<idx> for an attachment "

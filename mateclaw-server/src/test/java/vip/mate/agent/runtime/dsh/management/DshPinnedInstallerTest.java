@@ -1,6 +1,7 @@
 package vip.mate.agent.runtime.dsh.management;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -70,7 +71,7 @@ class DshPinnedInstallerTest {
         }
     }
 
-    @Test void managedLauncherRestoresObservationPolicyAndPreservesArgumentBoundaries(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp) throws Exception {
+    @Test void managedLauncherRestoresObservationPolicyAndPreservesArgumentBoundaries(@TempDir java.nio.file.Path temp) throws Exception {
         var prefix = java.nio.file.Files.createDirectories(temp.resolve("prefix with spaces"));
         var upstream = prefix.resolve("node_modules/.bin/dsh");
         java.nio.file.Files.createDirectories(upstream.getParent());

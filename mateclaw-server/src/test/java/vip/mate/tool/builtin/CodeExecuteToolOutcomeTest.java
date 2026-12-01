@@ -3,6 +3,7 @@ package vip.mate.tool.builtin;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.support.ToolCallbacks;
@@ -96,7 +97,7 @@ class CodeExecuteToolOutcomeTest {
             assertEquals(7,review.usage().promptTokens());
         }
     }
-    @Test void isolatedNonzeroExitAndTimeoutAreFailuresEvenWithEmptyStderr(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+    @Test void isolatedNonzeroExitAndTimeoutAreFailuresEvenWithEmptyStderr(@TempDir Path root) throws Exception {
         var sandbox=mock(vip.mate.tool.sandbox.MemberSandboxExecutor.class);
         org.springframework.test.util.ReflectionTestUtils.setField(tool,"memberSandboxExecutor",sandbox);
         MemberFileIsolation.configure(origin->origin.withWorkspace(7L,root.toString()));
@@ -113,7 +114,7 @@ class CodeExecuteToolOutcomeTest {
         }
         verifyNoInteractions(service);
     }
-    @Test void isolatedCancellationPreservesCancelledEvidenceAndThreadInterrupt(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+    @Test void isolatedCancellationPreservesCancelledEvidenceAndThreadInterrupt(@TempDir Path root) throws Exception {
         var sandbox=mock(vip.mate.tool.sandbox.MemberSandboxExecutor.class);
         org.springframework.test.util.ReflectionTestUtils.setField(tool,"memberSandboxExecutor",sandbox);
         MemberFileIsolation.configure(origin->origin.withWorkspace(7L,root.toString()));

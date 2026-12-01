@@ -6,6 +6,7 @@ import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import vip.mate.agent.AgentToolSet;
@@ -32,7 +33,7 @@ import java.util.Set;
 public class EnableExtensionTool {
 
     private final ToolRegistry toolRegistry;
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private vip.mate.tool.mcp.runtime.McpWorkspaceAccess mcpWorkspaceAccess;
     private final ToolDisclosureService toolDisclosureService;
     private final AgentBindingService agentBindingService;

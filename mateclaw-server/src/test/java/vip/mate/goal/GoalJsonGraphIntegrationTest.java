@@ -5,6 +5,8 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
@@ -67,8 +69,8 @@ class GoalJsonGraphIntegrationTest {
     @Autowired private vip.mate.planning.service.PlanningService planning;
     @Autowired private vip.mate.agent.progress.ProgressLedgerService progress;
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"false,false,false", "false,true,false", "true,false,false", "true,true,false",
+    @ParameterizedTest
+    @CsvSource({"false,false,false", "false,true,false", "true,false,false", "true,true,false",
             "false,false,true", "false,true,true", "true,false,true", "true,true,true"})
     void realGraphsPreserveAuthenticatedOriginThroughReadPublishCheckAndComplete(boolean plan, boolean scheduled, boolean automatic) throws Exception {
         Fixture fixture = configuredGoal(scheduled);
@@ -156,8 +158,8 @@ class GoalJsonGraphIntegrationTest {
                 "A time-bound JSON binding must not become a done step that discourages rechecking in this tool loop");
         assertTrue(calls.get() >= (automatic ? 5 : 6) && calls.get() <= 10, "Bounded scripted model calls: " + calls.get());
     }
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"false,false", "true,false", "false,true", "true,true"})
+    @ParameterizedTest
+    @CsvSource({"false,false", "true,false", "false,true", "true,true"})
     void automaticGraphCannotPromoteAPassingSemanticVerdictWithoutManagedBytes(boolean plan, boolean scheduled) throws Exception {
         Fixture fixture = configuredGoal(scheduled);
         when(evaluator.evaluate(any(), anyList(), anyString())).thenReturn(new GoalEvaluationResult(

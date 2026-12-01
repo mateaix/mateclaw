@@ -1,5 +1,6 @@
 package vip.mate.agent.graph.node;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.messages.*;
@@ -38,7 +39,7 @@ class ReasoningNodeModelOutputLimitTest {
         assertEquals("incomplete", finalized.get(FINISH_REASON));
         assertEquals("Partial answer with useful evidence",finalized.get(FINAL_ANSWER));
     }
-    @org.junit.jupiter.api.Test
+    @Test
     void ordinaryStopRemainsNormal() throws Exception {
         var model = mock(ChatModel.class);
         when(model.stream(any(Prompt.class))).thenReturn(Flux.just(new ChatResponse(List.of(new Generation(

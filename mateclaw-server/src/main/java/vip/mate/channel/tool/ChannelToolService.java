@@ -8,6 +8,7 @@ import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.context.annotation.Bean;
 import org.springframework.stereotype.Component;
 import vip.mate.channel.model.ChannelEntity;
 import vip.mate.channel.repository.ChannelMapper;
@@ -136,7 +137,7 @@ public class ChannelToolService {
      * {@link ApplicationRunner} bean after all {@code @PostConstruct}
      * hooks but before serving traffic.
      */
-    @org.springframework.context.annotation.Bean
+    @Bean
     ApplicationRunner channelToolStartupReconcile() {
         return args -> {
             log.info("[channel-tool] Startup reconcile");

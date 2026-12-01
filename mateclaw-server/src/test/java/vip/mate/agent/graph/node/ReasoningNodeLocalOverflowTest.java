@@ -54,7 +54,7 @@ class ReasoningNodeLocalOverflowTest {
     }
 
     @ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(ints = {2000, 100000})
+    @ValueSource(ints = {2000, 100000})
     void localOverflowUsesBudgetedCompactionBeforeAnyBusinessRequest(int compactedSize) throws Exception {
         var window = window();
         var oversized = history(124000);

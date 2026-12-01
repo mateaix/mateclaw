@@ -3,6 +3,8 @@ package vip.mate.agent.runtime.dsh.management;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import vip.mate.agent.runtime.dsh.DshSdkProcess;
 import java.nio.file.*;
 import java.time.Duration;
@@ -12,8 +14,8 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Explicit disposable prefix only; never selects an active generation or opens the user database. */
 @EnabledIfEnvironmentVariable(named="MATECLAW_DSH_INSTALL_ACCEPTANCE_PREFIX", matches=".+")
 class DshManagedInstallAcceptanceTest {
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings={"0.2.3-alpha.2", "0.2.2-rc.5", "0.2.2-rc.1", "0.2.0-rc.1", "0.2.1-rc.2", "0.1.7-rc.2"})
+    @ParameterizedTest
+    @ValueSource(strings={"0.2.3-alpha.2", "0.2.2-rc.5", "0.2.2-rc.1", "0.2.0-rc.1", "0.2.1-rc.2", "0.1.7-rc.2"})
     void exactManagedCandidateInstallsAndInitializesWithItsPolicyPatch(String version) throws Exception {
         var json = new ObjectMapper();
         Path prefix = Path.of(System.getenv("MATECLAW_DSH_INSTALL_ACCEPTANCE_PREFIX")).toAbsolutePath().resolve(version);

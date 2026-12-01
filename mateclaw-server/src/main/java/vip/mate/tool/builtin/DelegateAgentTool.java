@@ -23,6 +23,7 @@ import vip.mate.audit.service.AuditEventService;
 import vip.mate.channel.web.ChatStreamTracker;
 import vip.mate.task.AsyncTaskService;
 import vip.mate.task.model.AsyncTaskEntity;
+import vip.mate.tool.ConcurrencyUnsafe;
 import vip.mate.workspace.conversation.ConversationService;
 
 import java.time.Duration;
@@ -222,7 +223,7 @@ public class DelegateAgentTool {
 
     // ==================== Single-task delegation ====================
 
-    @vip.mate.tool.ConcurrencyUnsafe("spawns a child agent session and writes to mate_conversation; serialize to keep session graph deterministic")
+    @ConcurrencyUnsafe("spawns a child agent session and writes to mate_conversation; serialize to keep session graph deterministic")
     @Tool(description = """
             Delegate a task to another Agent for multi-agent collaboration. \
             Target Agent executes in an independent session and returns its final reply. \
@@ -444,7 +445,7 @@ public class DelegateAgentTool {
 
     // ==================== Parallel delegation ====================
 
-    @vip.mate.tool.ConcurrencyUnsafe("internally fans out to its own thread pool; outer executor must not double-parallelize")
+    @ConcurrencyUnsafe("internally fans out to its own thread pool; outer executor must not double-parallelize")
     @Tool(description = """
             Delegate multiple tasks to different Agents in parallel (max 8). \
             Each task runs concurrently in an independent child session. \

@@ -4,8 +4,10 @@ import vip.mate.workspace.core.service.MemberFileIsolation;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
@@ -72,13 +74,13 @@ public class ChatController {
     private final vip.mate.tool.document.preview.OfficePreviewService officePreviewService;
     private final ConversationInputQueueStore inputQueue;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private ConversationTurnGate turnGate = new ConversationTurnGate();
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private vip.mate.goal.service.GoalJsonAcceptanceService jsonAcceptance;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     private vip.mate.goal.service.GoalApprovalRunService goalApprovalRuns;
 
     // Virtual thread per SSE task: matches the app-wide virtual-thread model
@@ -1181,7 +1183,7 @@ public class ChatController {
         ));
     }
 
-    @lombok.Data
+    @Data
     public static class InterruptRequest {
         private String message;
         private Long agentId;
@@ -1498,7 +1500,7 @@ public class ChatController {
         }
     }
 
-    @lombok.Data
+    @Data
     public static class ChatRequest {
         private String message;
         private String conversationId = "default";
@@ -1513,7 +1515,7 @@ public class ChatController {
         private String endUserId;
     }
 
-    @lombok.Data
+    @Data
     public static class ChatUploadResponse {
         private String conversationId;
         private String fileName;
@@ -1524,7 +1526,7 @@ public class ChatController {
         private String contentType;
     }
 
-    @lombok.Data
+    @Data
     public static class ChatStreamRequest {
         private Long agentId;
         private String message;

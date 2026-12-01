@@ -2,6 +2,7 @@ package vip.mate.execution.evidence;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import vip.mate.config.JacksonConfig;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -136,7 +137,7 @@ class ExecutionEvidenceQueryTest {
                 () -> list("owner", 1L, "conv", null, null)).getCode());
     }
 
-    @Test void detailDetectsChangedPersistedArtifact(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
+    @Test void detailDetectsChangedPersistedArtifact(@TempDir java.nio.file.Path root) throws Exception {
         var cache = new GeneratedFileCache(root);
         byte[] bytes = "original report".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         String artifactId = cache.put(bytes, "report.txt", "text/plain", new GeneratedFileCache.Owner(1L, 1L, "conv"));
@@ -176,7 +177,7 @@ class ExecutionEvidenceQueryTest {
         verifyNoInteractions(files);
     }
 
-    @Test void jsonCheckUsesRealDurableBytesWithoutPromotingEvidence(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
+    @Test void jsonCheckUsesRealDurableBytesWithoutPromotingEvidence(@TempDir java.nio.file.Path root) throws Exception {
         var cache = new GeneratedFileCache(root);
         byte[] bytes = "{\"report\":true}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         String artifactId = cache.put(bytes, "report.json", "application/json", new GeneratedFileCache.Owner(1L, 1L, "conv"));
