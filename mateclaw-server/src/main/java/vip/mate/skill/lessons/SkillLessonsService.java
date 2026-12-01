@@ -37,13 +37,24 @@ public class SkillLessonsService {
     @org.springframework.beans.factory.annotation.Autowired
     public void setEvolutionPolicy(vip.mate.skill.service.SkillEvolutionPolicy policy) { this.evolutionPolicy = policy; }
 
+    private vip.mate.skill.service.SkillMutationPathPolicy mutationPaths;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setMutationPaths(vip.mate.skill.service.SkillMutationPathPolicy paths) { this.mutationPaths = paths; }
+
     public record LessonEntry(String id, String heading, String content, boolean deletable) {}
     private record Section(int start, int end, String id, String heading, String content) {}
 
     public String recordLesson(ResolvedSkill resolved, Long agentId, String conversationId, String content, int maxEntries) {
         if (resolved == null || resolved.getName() == null || content == null || content.isBlank()) return null;
-        if (evolutionPolicy == null) return recordLessonUnprotected(resolved, agentId, conversationId, content, maxEntries);
         try {
+            if (mutationPaths != null) {
+                Path workspace = resolveWorkspace(resolved);
+                if (workspace == null || Files.isSymbolicLink(workspace.resolve("LESSONS.md"))) return null;
+                return mutationPaths.lesson(resolved.getName(), resolved.getWorkspaceId(), workspace.resolve("LESSONS.md"),
+                        file -> recordLessonAt(resolved, agentId, conversationId, content, maxEntries, file));
+            }
+            if (evolutionPolicy == null) return recordLessonUnprotected(resolved, agentId, conversationId, content, maxEntries);
             return evolutionPolicy.executeLessonWrite(resolved.getName(), resolved.getWorkspaceId(),
                     fresh -> recordLessonUnprotected(resolved, agentId, conversationId, content, maxEntries));
         } catch (vip.mate.skill.service.SkillEvolutionPolicy.Denied denied) {
@@ -59,6 +70,12 @@ public class SkillLessonsService {
         Path workspace = resolveWorkspace(resolved);
         if (workspace == null) return null;
         Path file = workspace.resolve("LESSONS.md");
+        return recordLessonAt(resolved, agentId, conversationId, content, maxEntries, file);
+    }
+
+    private String recordLessonAt(ResolvedSkill resolved, Long agentId, String conversationId,
+                                  String content, int maxEntries, Path file) {
+        if (HEADING.matcher(content).find()) return null;
         String id = UUID.randomUUID().toString();
         synchronized (lock(file)) {
             try {

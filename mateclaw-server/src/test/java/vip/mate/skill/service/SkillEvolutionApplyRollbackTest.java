@@ -151,6 +151,39 @@ class SkillEvolutionApplyRollbackTest {
     }
 
     @Test
+    void reviewedProtocolEditMustReachDiskBeforeBeingApplied() throws Exception {
+        Path target = root.resolve("SKILL.md");
+        long id = propose("edit", null);
+        Files.setPosixFilePermissions(target, java.nio.file.attribute.PosixFilePermissions.fromString("r--------"));
+        try {
+            assertThrows(RuntimeException.class, () -> suggestions.decide(1L, id, 1L, true));
+            assertEquals("before", Files.readString(target));
+            assertEquals("before", skills.selectById(1L).getSkillContent());
+            assertEquals("pending", suggestions.list(1L, 1L).getFirst().status());
+        } finally {
+            Files.setPosixFilePermissions(target, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+        }
+    }
+
+    @Test
+    void reviewedWriteMustReachDiskBeforeBeingApplied() throws Exception {
+        Path target = root.resolve("scripts/run.sh");
+        Files.createDirectories(target.getParent());
+        Files.writeString(target, "disk before");
+        long id = propose("write_file", "scripts/run.sh");
+        Files.setPosixFilePermissions(target, java.nio.file.attribute.PosixFilePermissions.fromString("r--------"));
+        try {
+            assertThrows(RuntimeException.class, () -> suggestions.decide(1L, id, 1L, true));
+            assertEquals("disk before", Files.readString(target));
+            assertNull(files.getFile(1L, "scripts/run.sh"));
+            assertEquals("pending", suggestions.list(1L, 1L).getFirst().status());
+            assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM mate_audit_event WHERE action='EVOLUTION_APPLIED'", Integer.class));
+        } finally {
+            Files.setPosixFilePermissions(target, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+        }
+    }
+
+    @Test
     void modelSupportingWriteCannotFollowSymlinkIntoLockedPackage() throws Exception {
         Path victim = lockedVictim(); policy.setLocked(1L, 1L, false);
         Files.createSymbolicLink(root.resolve("scripts"), victim.resolve("scripts"));

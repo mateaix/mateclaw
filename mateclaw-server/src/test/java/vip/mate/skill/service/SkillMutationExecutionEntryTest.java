@@ -32,10 +32,40 @@ class SkillMutationExecutionEntryTest {
   var mapper=new org.mybatis.spring.SqlSessionTemplate(factory.getObject()).getMapper(SkillMapper.class);
   mapper.insert(skill);
   var workspaces=mock(SkillWorkspaceManager.class); when(workspaces.getWorkspaceRoot()).thenReturn(directory);
+  when(workspaces.resolveConventionPath(anyString(),anyLong())).thenAnswer(call->directory.resolve(call.getArgument(1).toString()).resolve((String)call.getArgument(0)));
   when(workspaces.resolveConventionPath("sample",2L)).thenReturn(directory.resolve("2/sample"));
   when(workspaces.resolveConventionPath("sample",1L)).thenReturn(directory.resolve("1/sample"));
   policy=new SkillMutationPathPolicy(mapper,workspaces,mock(SkillEvolutionPolicy.class),mock(SkillEvolutionSuggestionService.class),new com.fasterxml.jackson.databind.ObjectMapper(),new org.springframework.jdbc.datasource.DataSourceTransactionManager(source));
   ctx=ChatOrigin.from(new ToolContext(Map.of())).withWorkspace(1L,directory.toString()).toToolContext();
+ }
+ @Test void lessonAliasesCannotReachLockedOrForeignPackages() throws Exception {
+  Path target=Files.createDirectories(directory.resolve("2/sample"));
+  Path alias=directory.resolve("alias"); Files.createSymbolicLink(alias,target);
+  assertThrows(SkillEvolutionPolicy.Denied.class,()->policy.lesson("sample",2L,alias.resolve("LESSONS.md"),p->"written"));
+  assertFalse(Files.exists(target.resolve("LESSONS.md")));
+  jdbc.update("UPDATE mate_skill SET locked=FALSE WHERE id=1");
+  assertThrows(SkillEvolutionPolicy.Denied.class,()->policy.lesson("sample",1L,alias.resolve("LESSONS.md"),p->"written"));
+  assertEquals(target.toRealPath().resolve("LESSONS.md"),policy.lesson("sample",2L,alias.resolve("LESSONS.md"),p->p));
+ }
+ @Test void lessonServiceUsesCanonicalGuardForDirectoryAliases() throws Exception {
+  Path target=Files.createDirectories(directory.resolve("2/sample"));
+  Path alias=directory.resolve("lesson-alias"); Files.createSymbolicLink(alias,target);
+  var service=new vip.mate.skill.lessons.SkillLessonsService(mock(SkillWorkspaceManager.class),mock(org.springframework.context.ApplicationEventPublisher.class));
+  service.setMutationPaths(policy);
+  var resolved=vip.mate.skill.runtime.model.ResolvedSkill.builder().id(1L).name("sample").workspaceId(2L).skillDir(alias).build();
+  assertNull(service.recordLesson(resolved,1L,"conversation","note",50));
+  assertFalse(Files.exists(target.resolve("LESSONS.md")));
+  jdbc.update("UPDATE mate_skill SET locked=FALSE WHERE id=1");
+  assertNotNull(service.recordLesson(resolved,1L,"conversation","note",50));
+  assertTrue(Files.readString(target.resolve("LESSONS.md")).contains("note"));
+ }
+ @Test void lessonSharedConfiguredRootChecksEveryOwner() throws Exception {
+  Path target=Files.createDirectories(directory.resolve("2/sample"));
+  jdbc.update("INSERT INTO mate_skill(id,name,workspace_id,locked,builtin,origin,config_json) VALUES(2,'alias',2,FALSE,FALSE,'user',?)",
+    "{\"skillDir\":\""+target+"\"}");
+  assertThrows(SkillEvolutionPolicy.Denied.class,()->policy.lesson("alias",2L,target.resolve("LESSONS.md"),p->"written"));
+  jdbc.update("UPDATE mate_skill SET locked=FALSE,builtin=TRUE WHERE id=1");
+  assertEquals("written",policy.lesson("alias",2L,target.resolve("LESSONS.md"),p->"written"));
  }
  @Test void writeEditAndAppendCannotMutateOtherWorkspaceEvenThroughAlias() throws Exception {
   Path root=Files.createDirectories(directory.resolve("2/sample")); Path file=root.resolve("SKILL.md"); Files.writeString(file,"before");

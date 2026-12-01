@@ -247,6 +247,19 @@ public class SkillManageTool {
                     throw new IllegalStateException("Canonical supporting file was not persisted; suggestion was not applied");
                 }
             }
+            if (result != null && !result.startsWith("Error") && !result.startsWith("Security scan BLOCKED")) {
+                byte[] expected = "write_file".equals(action)
+                        ? java.util.Objects.toString(content, "").getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                        : java.util.Objects.toString(skillService.getSkill(fresh.getId()).getSkillContent(), "").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                java.nio.file.Path target = workspaceManager.resolveConventionPath(fresh.getName(), fresh.getWorkspaceId())
+                        .resolve("write_file".equals(action) ? filePath : "SKILL.md");
+                try {
+                    if (!java.util.Arrays.equals(expected, java.nio.file.Files.readAllBytes(target)))
+                        throw new IllegalStateException("Skill file was not materialized; suggestion was not applied");
+                } catch (java.io.IOException e) {
+                    throw new IllegalStateException("Cannot verify materialized skill file; suggestion was not applied", e);
+                }
+            }
             return result;
         });
     }

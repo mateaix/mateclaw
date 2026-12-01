@@ -63,6 +63,17 @@ class SkillMutationPathPolicyTest {
    assertTrue(paths.contains(dir.resolve("out")),code);
   }
  }
+ @Test void spacedPythonModesRetainLiteralQuotes() {
+  for(String code:java.util.List.of("open('skill/file', 'w').write('x')", "with open('skill/file', mode = 'a') as f: f.write('x')")) {
+   assertTrue(SkillMutationPathPolicy.commandPaths(code,dir).contains(dir.resolve("skill/file")),code);
+  }
+ }
+ @Test void commandLocalDirectoriesDoNotChangeFollowingShellCommands() {
+  for(String command:java.util.List.of("cd skill; git -C ../safe status; printf x > SKILL.md", "cd skill; env -C ../safe true; printf x > SKILL.md")) {
+   assertTrue(SkillMutationPathPolicy.commandPaths(command,dir).contains(dir.resolve("skill/SKILL.md")),command);
+  }
+  assertTrue(SkillMutationPathPolicy.commandPaths("env -C safe sh -c 'printf x > out'; printf x > next",dir).containsAll(java.util.List.of(dir.resolve("safe/out"),dir.resolve("next"))));
+ }
  @Test void detectsShellAndInlineMutationButAllowsReads() {
   assertTrue(SkillMutationPathPolicy.mutating("printf hi > SKILL.md"));
   assertTrue(SkillMutationPathPolicy.mutating("sed -i 's/a/b/' SKILL.md"));

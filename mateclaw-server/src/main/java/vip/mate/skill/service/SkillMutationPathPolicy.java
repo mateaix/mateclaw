@@ -77,6 +77,33 @@ public class SkillMutationPathPolicy {
             return execution.get();
         });
     }
+    /** Lessons allow human/builtin notes, but every physical owner must be unlocked and visible. */
+    public <T> T lesson(String name, Long workspaceId, Path file, java.util.function.Function<Path,T> write) {
+        return new TransactionTemplate(transactions).execute(status -> {
+            Path target = canonical(file);
+            List<SkillEntity> candidates = skills.selectList(null).stream()
+                    .sorted(Comparator.comparing(SkillEntity::getId)).toList();
+            boolean subjectFound = false;
+            for (SkillEntity candidate : candidates) {
+                boolean subject = Objects.equals(name, candidate.getName())
+                        && (Objects.equals(workspaceId, candidate.getWorkspaceId()) || Boolean.TRUE.equals(candidate.getBuiltin()));
+                if (!subject && !matches(candidate, List.of(target), false)) continue;
+                SkillEntity fresh = skills.selectForEvolution(candidate.getId());
+                if (fresh == null) throw new SkillEvolutionPolicy.Denied("Skill no longer exists");
+                if (!Boolean.TRUE.equals(fresh.getBuiltin()) && !Objects.equals(workspaceId, fresh.getWorkspaceId()))
+                    throw new SkillEvolutionPolicy.Denied("Skill belongs to another workspace");
+                if (Boolean.TRUE.equals(fresh.getLocked()))
+                    throw new SkillEvolutionPolicy.Denied("Skill is locked; Lesson changes are protected");
+                if (subject) {
+                    if (!matches(fresh, List.of(target), false))
+                        throw new SkillEvolutionPolicy.Denied("Lesson destination no longer belongs to this skill");
+                    subjectFound = true;
+                }
+            }
+            if (!subjectFound) throw new SkillEvolutionPolicy.Denied("Skill no longer exists");
+            return write.apply(target);
+        });
+    }
     private static String sourceDescription(String source) { return SkillEvolutionSuggestionService.sanitize(source); }
     private String execute(List<Path> targets, ToolContext ctx, boolean lexical, String reason, Supplier<String> mutation) {
         ChatOrigin origin = ChatOrigin.from(ctx);
@@ -131,26 +158,30 @@ public class SkillMutationPathPolicy {
         }
         List<Path> paths = new ArrayList<>();
         List<String> segment = new ArrayList<>();
+        StringBuilder rawSegment = new StringBuilder();
         Path base = cwd;
         var tokens = Pattern.compile("'([^']*)'|\"([^\"]*)\"|(>>?|[;|&\\n]+)|([^\\s;|&<>]+)").matcher(source);
         while (tokens.find()) {
             String token = tokens.group(1) != null ? tokens.group(1) : tokens.group(2) != null ? tokens.group(2) : tokens.group(3) != null ? tokens.group(3) : tokens.group(4);
-            if (token.matches("[;|&\\n]+")) { base = segmentPaths(segment, base, paths); segment.clear(); }
-            else segment.add(token);
+            if (token.matches("[;|&\\n]+")) { base = segmentPaths(segment, rawSegment.toString(), base, paths); segment.clear(); rawSegment.setLength(0); }
+            else { segment.add(token); rawSegment.append(tokens.group()).append(" "); }
         }
-        segmentPaths(segment, base, paths);
+        segmentPaths(segment, rawSegment.toString(), base, paths);
         return paths;
     }
-    private static Path segmentPaths(List<String> original, Path base, List<Path> paths) {
+    private static Path segmentPaths(List<String> original, String body, Path base, List<Path> paths) {
+        Path shellBase = base;
+        boolean wrapped = false;
         List<String> words = new ArrayList<>(original);
         for (int i = 0; i < words.size(); i++) if (words.get(i).equals(">") || words.get(i).equals(">>")) {
             if (i + 1 < words.size()) addPath(paths, base, words.get(i + 1));
             words.subList(i, Math.min(i + 2, words.size())).clear(); i--;
         }
         while (!words.isEmpty() && words.getFirst().matches("[A-Za-z_][A-Za-z0-9_]*=.*")) words.removeFirst();
-        if (words.isEmpty()) return base;
+        if (words.isEmpty()) return shellBase;
         // Common literal wrappers do not change the permission of the nested command.
         while (!words.isEmpty() && Set.of("env","sudo","command","nohup","nice").contains(words.getFirst())) {
+            wrapped = true;
             String wrapper = words.removeFirst();
             while (!words.isEmpty() && (words.getFirst().startsWith("-") || words.getFirst().matches("[A-Za-z_][A-Za-z0-9_]*=.*"))) {
                 String option = words.removeFirst();
@@ -159,13 +190,14 @@ public class SkillMutationPathPolicy {
                 else if ((Set.of("-u","-g").contains(option) || (wrapper.equals("nice") && option.equals("-n"))) && !words.isEmpty()) words.removeFirst();
             }
         }
-        if (words.isEmpty()) return base;
+        if (words.isEmpty()) return shellBase;
         String verb = Path.of(words.getFirst()).getFileName().toString();
         List<String> args = words.subList(1, words.size());
-        if (verb.equals("cd")) return args.isEmpty() ? base : resolve(base, args.getFirst());
+        if (verb.equals("cd")) return wrapped || args.isEmpty() ? shellBase : resolve(base, args.getFirst());
         if (Set.of("bash","sh","zsh","python","python3","node").contains(verb) && args.contains("-c")) {
             int index = args.indexOf("-c");
             if (index + 1 < args.size()) paths.addAll(commandPaths(args.get(index + 1), base));
+            return shellBase;
         }
         if (verb.equals("dd")) {
             for (String arg : args) if (arg.startsWith("of=")) addPath(paths,base,arg.substring(3));
@@ -204,7 +236,7 @@ public class SkillMutationPathPolicy {
             for (String value : args) if (!value.startsWith("-")) { if (!expression) expression = true; else addPath(paths,base,value); }
         }
         // Literal inline filesystem calls: Python pathlib/open and common JS APIs.
-        String body = String.join(" ", words);
+        // Keep Python/JS string delimiters; shell token decoding loses spaced mode literals.
         var literal = Pattern.compile("(?:Path|open|writeFile(?:Sync)?|appendFile(?:Sync)?|unlink(?:Sync)?|mkdir(?:Sync)?|rename(?:Sync)?|rm(?:Sync)?|remove|rmtree)\\s*\\(\\s*['\"]([^'\"]+)['\"]").matcher(body);
         if (mutating(body)) while (literal.find()) {
             String call = literal.group();
@@ -220,7 +252,7 @@ public class SkillMutationPathPolicy {
         while (rename.find()) { addPath(paths,base,rename.group(1)); addPath(paths,base,rename.group(2)); }
         var copy = Pattern.compile("(?:copyFile(?:Sync)?|copyfile|copy2|copy)\\s*\\(\\s*['\"]([^'\"]+)['\"]\\s*,\\s*['\"]([^'\"]+)['\"]").matcher(body);
         while (copy.find()) addPath(paths,base,copy.group(2));
-        return base;
+        return shellBase;
     }
     private static String optionDestination(List<String> args, String shortOption, String longOption) {
         for (int i=0;i<args.size();i++) {
