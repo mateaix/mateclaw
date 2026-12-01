@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -25,6 +24,7 @@ import vip.mate.llm.model.ModelConfigEntity;
 import vip.mate.llm.service.ModelConfigService;
 import vip.mate.skill.model.SkillOrigin;
 import vip.mate.skill.service.SkillLearningResult;
+import vip.mate.skill.service.SkillEvolutionPolicy;
 import vip.mate.skill.routine.model.SkillRoutineCandidateEntity;
 import vip.mate.skill.routine.repository.SkillRoutineCandidateMapper;
 import vip.mate.tool.builtin.SkillManageTool;
@@ -68,6 +68,12 @@ public class SkillRoutinePromoter {
     private final SkillRoutineProperties properties;
     private final ObjectMapper objectMapper;
     private TransactionTemplate transactionTemplate;
+    private SkillEvolutionPolicy evolutionPolicy;
+
+    @Autowired
+    public void setEvolutionPolicy(SkillEvolutionPolicy evolutionPolicy) {
+        this.evolutionPolicy = evolutionPolicy;
+    }
 
     @Autowired
     public void setTransactionManager(PlatformTransactionManager transactionManager) {
@@ -166,46 +172,52 @@ public class SkillRoutinePromoter {
             return false;
         }
 
-        ToolContext toolContext = buildToolContext(candidate, conversationIds);
+        if (transactionTemplate == null || evolutionPolicy == null) {
+            throw new IllegalStateException("Routine promotion requires a transaction manager and evolution policy");
+        }
         SkillRoutineCandidateEntity promoted = new SkillRoutineCandidateEntity();
-        BeanUtils.copyProperties(candidate, promoted);
         promoted.setStatus(SkillRoutineCandidateEntity.STATUS_PROMOTED);
         promoted.setPromotedSkillName(name);
         promoted.setPromotedAt(LocalDateTime.now());
-        boolean persisted;
-        if (automatic) {
-            if (transactionTemplate == null) {
-                throw new IllegalStateException("Automatic routine promotion requires a transaction manager");
-            }
-            // Synthesis and evidence reads happen outside this transaction. The
-            // trusted tool acquires the workspace admission lock before counting.
-            persisted = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
-                SkillLearningResult result = skillManageTool.learnAs(SkillOrigin.ROUTINE, "create", name,
-                        content, null, null, toolContext);
-                if (result == null || !result.applied()) {
-                    // A deferral may have persisted a reliable budget decision.
-                    if (result == null || result.status() != SkillLearningResult.Status.DEFERRED) {
-                        status.setRollbackOnly();
+        // Take the stable workspace admission lock before the first consistent
+        // read. In particular, MySQL repeatable-read must not retain a snapshot
+        // established before waiting for another creator to commit.
+        boolean persisted = Boolean.TRUE.equals(transactionTemplate.execute(status ->
+                evolutionPolicy.executeCreation(candidate.getWorkspaceId(), () -> {
+                    SkillRoutineCandidateEntity fresh = candidateMapper.selectForPromotion(
+                            candidate.getId(), candidate.getWorkspaceId(), candidate.getAgentId());
+                    if (fresh == null || SkillRoutineCandidateEntity.STATUS_PROMOTED.equals(fresh.getStatus())
+                            || (automatic && !SkillRoutineCandidateEntity.STATUS_OBSERVING.equals(fresh.getStatus()))) {
+                        return false;
                     }
-                    return false;
-                }
-                if (!updatePromotion(promoted)) {
-                    status.setRollbackOnly();
-                    return false;
-                }
-                return true;
-            }));
-        } else {
-            String result = skillManageTool.skillManageAs(SkillOrigin.ROUTINE, "create", name, content,
-                    null, null, null, toolContext);
-            boolean created = result != null && result.startsWith(
-                    "Skill '" + name + "' created successfully (security scan: PASSED).");
-            if (!created) {
-                log.info("[SkillRoutine] Candidate {} rejected by skill_manage: {}", candidate.getId(), result);
-                return false;
-            }
-            persisted = updatePromotion(promoted);
-        }
+                    ToolContext toolContext = buildToolContext(fresh, conversationIds);
+                    if (automatic) {
+                        SkillLearningResult result = skillManageTool.learnAs(SkillOrigin.ROUTINE, "create", name,
+                                content, null, null, toolContext);
+                        if (result == null || !result.applied()) {
+                            if (result == null || result.status() != SkillLearningResult.Status.DEFERRED) {
+                                status.setRollbackOnly();
+                            }
+                            return false;
+                        }
+                    } else {
+                        String result = skillManageTool.skillManageAs(SkillOrigin.ROUTINE, "create", name, content,
+                                null, null, null, toolContext);
+                        if (result == null || !result.startsWith(
+                                "Skill '" + name + "' created successfully (security scan: PASSED).")) {
+                            status.setRollbackOnly();
+                            return false;
+                        }
+                    }
+                    // Only promotion fields are written. A status/scope change
+                    // during creation rejects this attempt and rolls back its skill.
+                    if (candidateMapper.markPromotedIfStatus(fresh.getId(), fresh.getWorkspaceId(),
+                            fresh.getAgentId(), fresh.getStatus(), name, promoted.getPromotedAt()) != 1) {
+                        status.setRollbackOnly();
+                        return false;
+                    }
+                    return true;
+                })));
         if (!persisted) {
             return false;
         }
@@ -216,15 +228,6 @@ public class SkillRoutinePromoter {
         log.info("[SkillRoutine] Promoted routine '{}' → skill '{}' for agent={} ({} occurrences over {} days)",
                 candidate.getSignature(), name, candidate.getAgentId(),
                 candidate.getOccurrenceCount(), candidate.getDistinctDayCount());
-        return true;
-    }
-
-    private boolean updatePromotion(SkillRoutineCandidateEntity promoted) {
-        if (candidateMapper.updateById(promoted) != 1) {
-            log.warn("[SkillRoutine] Candidate {} promotion update did not affect exactly one row",
-                    promoted.getId());
-            return false;
-        }
         return true;
     }
 

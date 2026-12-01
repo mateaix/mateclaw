@@ -114,8 +114,15 @@ public class SkillConsolidationService {
                 break;
             }
             try {
-                if (transactionRunner.execute(
-                        () -> applyGroup(group, byName, now, dryRun, report, workspaceId))) {
+                if (transactionRunner.execute(() -> {
+                    // Workspace admission precedes fresh reads and victim row
+                    // locks, matching every creator's workspace -> skill order.
+                    if (!dryRun && evolutionPolicy != null) {
+                        return evolutionPolicy.executeCreation(workspaceId,
+                                () -> applyGroup(group, byName, now, false, report, workspaceId));
+                    }
+                    return applyGroup(group, byName, now, dryRun, report, workspaceId);
+                })) {
                     applied++;
                 }
             } catch (RuntimeException e) {

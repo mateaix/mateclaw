@@ -50,7 +50,7 @@ class SkillLearningBudgetTest {
             return new SkillLearningResult(SkillLearningResult.Status.APPLIED,"created");
         });
     }
-    @Test void defaultUnlimitedDoesNotRequireBudgetWorkspaceLock() {
+    @Test void defaultUnlimitedStillValidatesWorkspaceWithoutEnforcingACap() {
         assertEquals(SkillLearningResult.Status.APPLIED,create(1,"a").status());
         assertEquals(0,policy.learningBudget(1L).limit());
         assertFalse(policy.learningBudget(1L).reached());

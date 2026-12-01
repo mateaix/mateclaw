@@ -184,6 +184,41 @@ class SkillConsolidationServiceTest {
     }
 
     @Test
+    void workspaceAdmissionPrecedesFreshGroupReadsAndSkillLocks() {
+        stubLlm("[{\"umbrella_name\":\"spring-rest\",\"umbrella_content\":\"# merged workflow\","
+                + "\"absorb\":[\"spring-rest-1\",\"spring-rest-2\"],\"reason\":\"dupes\"}]");
+        var policy = mock(vip.mate.skill.service.SkillEvolutionPolicy.class);
+        service.setEvolutionPolicy(policy);
+        var workspaceLocked = new java.util.concurrent.atomic.AtomicBoolean();
+        when(policy.executeCreation(eq(1L), any())).thenAnswer(invocation -> {
+            workspaceLocked.set(true);
+            try {
+                return ((java.util.function.Supplier<?>) invocation.getArgument(1)).get();
+            } finally {
+                workspaceLocked.set(false);
+            }
+        });
+        when(skillService.findByName("spring-rest", 1L)).thenAnswer(invocation -> {
+            assertTrue(workspaceLocked.get(), "Fresh group reads must follow workspace admission");
+            return null;
+        });
+        when(policy.executeProtected(any(), eq(1L), eq(true), any())).thenAnswer(invocation -> {
+            assertTrue(workspaceLocked.get(), "Skill locks must follow workspace admission");
+            java.util.function.Function<SkillEntity, ?> operation = invocation.getArgument(3);
+            return operation.apply(skillService.getSkill(invocation.getArgument(0)));
+        });
+        when(skillManageTool.skillManageAs(eq(SkillOrigin.AGENT), any(), any(), any(), any(), any(), any(), any()))
+                .thenAnswer(invocation -> {
+                    assertTrue(workspaceLocked.get(), "Creation must retain workspace admission after skill locks");
+                    return "Skill 'spring-rest' created successfully (security scan: PASSED).";
+                });
+        SkillCuratorReport.Builder report = SkillCuratorReport.builder();
+        service.consolidate(candidates(4), LocalDateTime.now(), false, report, 1L);
+        assertTrue(report.build().getConsolidations().getFirst().applied());
+        verify(policy, times(4)).executeProtected(any(), eq(1L), eq(true), any());
+    }
+
+    @Test
     @DisplayName("partial archive failure aborts the merge and restores moved workspaces")
     void archiveFailureCompensatesAndThrows() {
         stubLlm("[{\"umbrella_name\":\"spring-rest\",\"umbrella_content\":\"---\\nname: spring-rest\\n---\\n# X\","

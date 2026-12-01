@@ -32,11 +32,17 @@ class SkillEvolutionPolicyTest {
         jdbc.execute(Files.readString(Path.of("src/main/resources/db/migration/h2/V207__controlled_skill_evolution.sql")));
         MybatisConfiguration config = new MybatisConfiguration();
         config.addMapper(SkillMapper.class);
+        config.addMapper(vip.mate.workspace.core.repository.WorkspaceMapper.class);
+        jdbc.execute("CREATE TABLE mate_workspace(id BIGINT PRIMARY KEY,deleted INT DEFAULT 0)");
+        jdbc.execute("INSERT INTO mate_workspace(id) VALUES(1),(2)");
         MybatisSqlSessionFactoryBean factory = new MybatisSqlSessionFactoryBean();
         factory.setDataSource(source);
         factory.setConfiguration(config);
-        policy = new SkillEvolutionPolicy(new SqlSessionTemplate(factory.getObject()).getMapper(SkillMapper.class),
-                new DataSourceTransactionManager(source));
+        var session = new SqlSessionTemplate(factory.getObject());
+        policy = new SkillEvolutionPolicy(session.getMapper(SkillMapper.class), new DataSourceTransactionManager(source));
+        policy.configureLearningBudget(new vip.mate.skill.lifecycle.SkillLifecycleProperties(),
+                session.getMapper(vip.mate.workspace.core.repository.WorkspaceMapper.class),
+                org.mockito.Mockito.mock(vip.mate.audit.repository.AuditEventMapper.class));
     }
 
     @Test

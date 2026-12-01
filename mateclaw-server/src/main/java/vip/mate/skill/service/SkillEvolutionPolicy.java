@@ -35,6 +35,20 @@ public class SkillEvolutionPolicy {
         this.audit = audit;
     }
 
+    /** Shared creation boundary, also used by explicit user creates without applying a budget. */
+    public <T> T executeCreation(Long workspaceId, java.util.function.Supplier<T> create) {
+        return transactions.execute(status -> {
+            requireCreationWorkspace(workspaceId);
+            return create.get();
+        });
+    }
+
+    private void requireCreationWorkspace(Long workspaceId) {
+        if (workspaceId == null || workspaceId <= 0) throw new Denied("Workspace context is required");
+        if (workspaces == null) throw new IllegalStateException("Creation policy is not configured");
+        if (workspaces.lockForSkillLearning(workspaceId) == null) throw new Denied("Workspace no longer exists");
+    }
+
     public record LearningBudget(int limit, long used, boolean reached) {}
 
     /** One canonical counting rule for admission and the operator's status view. */
@@ -58,8 +72,8 @@ public class SkillEvolutionPolicy {
         if (workspaceId == null || workspaceId <= 0) throw new Denied("Workspace context is required");
         if (learningProperties == null) throw new IllegalStateException("Learning budget is not configured");
         return transactions.execute(status -> {
+            requireCreationWorkspace(workspaceId);
             if (learningProperties.getMaxAgentCreated() > 0) {
-                if (workspaces.lockForSkillLearning(workspaceId) == null) throw new Denied("Workspace no longer exists");
                 LearningBudget budget = learningBudget(workspaceId);
                 if (budget.reached()) {
                     var event = new vip.mate.audit.model.AuditEventEntity();
@@ -75,8 +89,6 @@ public class SkillEvolutionPolicy {
                             + "); improve an existing skill or keep this candidate for review.");
                 }
             }
-            if (learningProperties.getMaxAgentCreated() == 0 && workspaces.findForSkillLearning(workspaceId) == null)
-                throw new Denied("Workspace no longer exists");
             SkillLearningResult result = create.get();
             if (result == null) throw new IllegalStateException("Background create returned no outcome");
             if (result.status() == SkillLearningResult.Status.REJECTED) status.setRollbackOnly();
@@ -89,7 +101,7 @@ public class SkillEvolutionPolicy {
         TransactionTemplate recovery = new TransactionTemplate(transactions.getTransactionManager());
         recovery.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         return recovery.execute(status -> {
-            if (workspaces.lockForSkillLearning(workspaceId) == null) throw new Denied("Workspace no longer exists");
+            requireCreationWorkspace(workspaceId);
             return repair.apply(mapper.selectNamedForEvolution(name, workspaceId));
         });
     }
@@ -124,6 +136,7 @@ public class SkillEvolutionPolicy {
         // template returns, so a caller can persist an audit-only suggestion in its transaction.
         record Outcome<T>(T value, String refusal) {}
         Outcome<T> outcome = transactions.execute(status -> {
+            if (allowMissing) requireCreationWorkspace(workspaceId);
             SkillEntity fresh = mapper.selectNamedForEvolution(name, workspaceId);
             String refusal = fresh != null || !allowMissing ? denial(fresh, workspaceId, autonomous) : null;
             return refusal != null ? new Outcome<T>(null, refusal) : new Outcome<T>(mutation.apply(fresh), null);

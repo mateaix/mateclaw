@@ -240,8 +240,6 @@ public class SkillManageTool {
             return new vip.mate.skill.service.SkillLearningResult(
                     vip.mate.skill.service.SkillLearningResult.Status.REJECTED, "Unsupported background learning action");
         java.util.function.Supplier<vip.mate.skill.service.SkillLearningResult> mutation = () -> {
-            if ("create".equals(operation) && NAME_PATTERN.matcher(normalized).matches())
-                registerBackgroundCreateRollback(normalized, ChatOrigin.from(context).workspaceId());
             return vip.mate.skill.service.SkillLearningResult.fromToolResponse(operation, normalized,
                     skillManageAs(origin, operation, normalized, content, oldText, newText, null, context));
         };
@@ -251,36 +249,6 @@ public class SkillManageTool {
         log.info("[SkillLearning] workspace={}, action={}, outcome={}",
                 ChatOrigin.from(context).workspaceId(), operation, result.status());
         return result;
-    }
-
-    private void registerBackgroundCreateRollback(String name, Long workspaceId) {
-        // Real background creates always enter through the transactional policy.
-        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) return;
-        // An existing package is not a creation and must not acquire a restoration claim.
-        if (skillService.findByName(name, workspaceId) != null) return;
-        var preimage = workspaceManager.captureEvolutionPreimage(name, workspaceId, "create", null);
-        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
-                new org.springframework.transaction.support.TransactionSynchronization() {
-                    @Override public void afterCompletion(int status) {
-                        try {
-                            if (status != STATUS_COMMITTED) {
-                                evolutionPolicy.executeBackgroundRecovery(name, workspaceId, current -> {
-                                    try {
-                                        if (current == null) preimage.restore();
-                                        else preimage.materializeCurrent(java.util.Objects.toString(current.getSkillContent(), "")
-                                                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                                        runtimeService.refreshActiveSkills();
-                                        return null;
-                                    } catch (java.io.IOException e) { throw new IllegalStateException(e); }
-                                });
-                            }
-                            preimage.discard();
-                        } catch (Exception e) {
-                            log.error("Background create rollback repair failed; preimage retained at {}",
-                                    preimage.backupLocation(), e);
-                        }
-                    }
-                });
     }
 
     /** Trusted controller decision only; never exposed as a model tool or inferred from ChatOrigin. */

@@ -62,6 +62,11 @@ public class SkillService {
     private final SkillLifecycleService lifecycleService;
     private vip.mate.skill.runtime.SkillRuntimeService runtimeService;
 
+    private SkillEvolutionPolicy evolutionPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setEvolutionPolicy(SkillEvolutionPolicy policy) { this.evolutionPolicy = policy; }
+
     /**
      * 延迟注入 SkillRuntimeService 避免循环依赖
      */
@@ -330,6 +335,12 @@ public class SkillService {
      * 默认类型为 dynamic（用户自定义），非内置
      */
     public SkillEntity createSkill(SkillEntity skill) {
+        if (evolutionPolicy == null) return createSkillUnprotected(skill); // standalone non-Spring fixtures
+        Long workspaceId = normalizeWorkspaceId(skill.getWorkspaceId());
+        return evolutionPolicy.executeCreation(workspaceId, () -> createSkillUnprotected(skill));
+    }
+
+    private SkillEntity createSkillUnprotected(SkillEntity skill) {
         // 验证名称不为空
         if (skill.getName() == null || skill.getName().isBlank()) {
             throw new MateClawException("err.skill.name_required", "技能名称不能为空");
@@ -367,6 +378,11 @@ public class SkillService {
             skill.setVersion("1.0.0");
         }
 
+        // Register only after duplicate validation, before any canonical row or
+        // convention-path projection is written, for every creation entry.
+        if (evolutionPolicy != null && !hasExplicitSkillDir(skill)) {
+            registerCreateRollback(skill.getName(), skill.getWorkspaceId());
+        }
         skillMapper.insert(skill);
         log.info("Created skill: {} (type={})", skill.getName(), skill.getSkillType());
 
@@ -385,6 +401,35 @@ public class SkillService {
         }
 
         return skill;
+    }
+
+    private void registerCreateRollback(String name, Long workspaceId) {
+        // Creation joins the canonical policy transaction; retain the disk
+        // preimage until the outermost transaction has actually committed.
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) return;
+        var preimage = workspaceManager.captureEvolutionPreimage(name, workspaceId, "create", null);
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override public void afterCompletion(int status) {
+                        try {
+                            if (status != STATUS_COMMITTED) {
+                                evolutionPolicy.executeBackgroundRecovery(name, workspaceId, current -> {
+                                    try {
+                                        if (current == null) preimage.restore();
+                                        else preimage.materializeCurrent(java.util.Objects.toString(current.getSkillContent(), "")
+                                                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                                        if (runtimeService != null) runtimeService.refreshActiveSkills();
+                                        return null;
+                                    } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+                                });
+                            }
+                            preimage.discard();
+                        } catch (Exception e) {
+                            log.error("Create rollback repair failed; preimage retained at {}",
+                                    preimage.backupLocation(), e);
+                        }
+                    }
+                });
     }
 
     /**

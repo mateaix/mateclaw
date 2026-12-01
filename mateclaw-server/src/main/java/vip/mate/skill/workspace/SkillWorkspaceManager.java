@@ -8,6 +8,11 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.BasicFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.ByteBuffer;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -389,10 +394,15 @@ public class SkillWorkspaceManager {
     /** Target-only rollback backup for a reviewed mutation. Backups always live outside skill packages. */
     public EvolutionPreimage captureEvolutionPreimage(String name, Long workspaceId, String action, String relative) {
         requireAgentMutationPath(name, workspaceId, action, relative);
-        Path root = vip.mate.skill.service.SkillMutationPathPolicy.canonical(resolveConventionPath(name, workspaceId));
+        Path configuredRoot = getWorkspaceRoot().toAbsolutePath().normalize();
+        Path convention = resolveConventionPath(name, workspaceId).toAbsolutePath().normalize();
+        if (!convention.startsWith(configuredRoot)) throw new IllegalArgumentException("Unsafe reviewed skill package");
+        // Only the configured deployment root is trusted to contain symlinks. Keep every
+        // agent-addressable component lexical so a post-guard alias cannot retarget recovery.
+        Path root = vip.mate.skill.service.SkillMutationPathPolicy.canonical(configuredRoot)
+                .resolve(configuredRoot.relativize(convention));
         Path target = "write_file".equals(action) ? validateWritePath(root, relative) : root.resolve("SKILL.md");
         if (target == null) throw new IllegalArgumentException("Unsafe reviewed mutation path");
-        target = vip.mate.skill.service.SkillMutationPathPolicy.canonical(target);
         if (!target.startsWith(root)) throw new IllegalArgumentException("Reviewed mutation may not escape its skill package");
         try { return new EvolutionPreimage(root, target, !"write_file".equals(action)); }
         catch (IOException e) { throw new IllegalStateException("Cannot capture reviewed mutation rollback preimage", e); }
@@ -431,25 +441,226 @@ public class SkillWorkspaceManager {
 
         public void restore() throws IOException {
             for (var copy : copies.entrySet()) {
-                if (copy.getValue() == null) Files.deleteIfExists(copy.getKey());
-                else {
-                    Files.createDirectories(copy.getKey().getParent());
-                    Files.copy(copy.getValue(), copy.getKey(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
-                }
+                replaceSafely(copy.getKey(), copy.getValue() == null ? null : Files.readAllBytes(copy.getValue()), copy.getValue());
             }
-            // Only directories absent before this mutation, and still empty, may be removed.
+            // Only initially absent, still empty directories may be removed, through their parent handle.
             missingDirectories.sort(Comparator.comparingInt(Path::getNameCount).reversed());
             for (Path directory : missingDirectories) {
-                try { Files.deleteIfExists(directory); }
-                catch (DirectoryNotEmptyException ignored) { /* a concurrent unrelated file must remain */ }
+                try (SecureParent parent = SecureParent.open(directory)) {
+                    parent.requirePlainEntry(false);
+                    try { parent.directory.deleteDirectory(parent.name); }
+                    catch (NoSuchFileException | DirectoryNotEmptyException ignored) { }
+                } catch (UnsupportedSecureDirectoryException unsupported) {
+                    MacRecovery.run("rmdir", directory, null, null);
+                }
             }
         }
 
         /** A newer committed canonical target wins over the failed mutation's old preimage. */
         public void materializeCurrent(byte[] bytes) throws IOException {
-            if (bytes == null) Files.deleteIfExists(target);
-            else { Files.createDirectories(target.getParent()); Files.write(target, bytes); }
-            if (protocol) Files.deleteIfExists(target.getParent().resolve(vip.mate.skill.runtime.SkillContentReconciler.SYNC_MARKER));
+            replaceSafely(target, bytes, null);
+            if (protocol) replaceSafely(target.getParent().resolve(
+                    vip.mate.skill.runtime.SkillContentReconciler.SYNC_MARKER), null, null);
+        }
+
+        private static void replaceSafely(Path target, byte[] bytes, Path attributes) throws IOException {
+            try (SecureParent parent = SecureParent.open(target)) { parent.replace(bytes, attributes); }
+            catch (UnsupportedSecureDirectoryException unsupported) { MacRecovery.run("replace", target, bytes, attributes); }
+        }
+
+        static final class UnsupportedSecureDirectoryException extends IOException {
+            UnsupportedSecureDirectoryException() { super("Secure directory recovery is unsupported by this filesystem"); }
+        }
+
+        /**
+         * macOS NIO does not expose SecureDirectoryStream. Its system Python exposes the same
+         * openat/renameat/unlinkat operations through dir_fd. Isolated, fixed code and JSON stdin
+         * avoid shell evaluation or loading caller-controlled Python modules.
+         */
+        private static final class MacRecovery {
+            private static final String SCRIPT = """
+                    import os, sys, json, base64, stat, uuid, errno
+                    p = json.load(sys.stdin)
+                    parts = p['target'].split('/')
+                    if not parts or parts[0] != '' or any(x in ('', '.', '..') for x in parts[1:]):
+                        raise ValueError('Recovery requires a canonical absolute path')
+                    fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY)
+                    temp = None
+                    try:
+                        for component in parts[1:-1]:
+                            child = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                            os.close(fd)
+                            fd = child
+                        name = parts[-1]
+                        try:
+                            previous = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                        except FileNotFoundError:
+                            previous = None
+                        if previous and (stat.S_ISLNK(previous.st_mode) or
+                            (p['operation'] != 'rmdir' and not stat.S_ISREG(previous.st_mode))):
+                            raise OSError('Unsafe recovery target')
+                        if p['operation'] == 'rmdir':
+                            try:
+                                os.rmdir(name, dir_fd=fd)
+                            except OSError as e:
+                                if e.errno not in (errno.ENOENT, errno.ENOTEMPTY):
+                                    raise
+                        elif p['bytes'] is None:
+                            try:
+                                os.unlink(name, dir_fd=fd)
+                            except FileNotFoundError:
+                                pass
+                        else:
+                            temp = '.mc-recovery-' + uuid.uuid4().hex
+                            out = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+                            try:
+                                data = memoryview(base64.b64decode(p['bytes'], validate=True))
+                                while data:
+                                    written = os.write(out, data)
+                                    if written <= 0:
+                                        raise OSError('Recovery write made no progress')
+                                    data = data[written:]
+                                source = os.stat(p['attributes'], follow_symlinks=False) if p['attributes'] else previous
+                                os.fchmod(out, stat.S_IMODE(source.st_mode) if source else 0o600)
+                                if p['attributes']:
+                                    os.utime(out, ns=(source.st_atime_ns, source.st_mtime_ns))
+                            finally:
+                                os.close(out)
+                            os.rename(temp, name, src_dir_fd=fd, dst_dir_fd=fd)
+                            temp = None
+                    finally:
+                        if temp is not None:
+                            try:
+                                os.unlink(temp, dir_fd=fd)
+                            except FileNotFoundError:
+                                pass
+                        os.close(fd)
+                    """;
+
+            private static void run(String operation, Path target, byte[] bytes, Path attributes) throws IOException {
+                if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac")
+                        || !Files.isExecutable(Path.of("/usr/bin/python3"))) {
+                    throw new IOException("Secure recovery requires directory-stream support or macOS system Python");
+                }
+                Map<String, Object> input = new LinkedHashMap<>();
+                input.put("operation", operation); input.put("target", target.toString());
+                input.put("bytes", bytes == null ? null : Base64.getEncoder().encodeToString(bytes));
+                input.put("attributes", attributes == null ? null : attributes.toString());
+                Process process = new ProcessBuilder("/usr/bin/python3", "-I", "-c", SCRIPT).redirectErrorStream(true).start();
+                try {
+                    try (var stdin = process.getOutputStream()) {
+                        stdin.write(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsBytes(input));
+                    }
+                    if (!process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS))
+                        throw new IOException("Secure recovery helper timed out");
+                    if (process.exitValue() != 0) throw new IOException("Secure recovery refused: "
+                            + new String(process.getInputStream().readNBytes(8192), java.nio.charset.StandardCharsets.UTF_8));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Secure recovery interrupted", e);
+                } finally {
+                    if (process.isAlive()) process.destroyForcibly();
+                    process.getInputStream().close();
+                }
+            }
+        }
+
+        /** Walk from the canonical filesystem root, retaining directory descriptors throughout recovery.
+         * NOFOLLOW applies to every component; a rename after opening cannot redirect subsequent IO.
+         * Unsupported providers and missing parents fail closed, leaving the rollback backup intact.
+         */
+        static final class SecureParent implements AutoCloseable {
+            private final List<DirectoryStream<Path>> handles = new ArrayList<>();
+            private SecureDirectoryStream<Path> directory;
+            private final Path name;
+
+            private SecureParent(Path target) { this.name = target.getFileName(); }
+
+            static SecureParent open(Path target) throws IOException {
+                if (!target.isAbsolute() || !target.equals(target.normalize()))
+                    throw new IOException("Recovery requires a canonical absolute path");
+                SecureParent result = new SecureParent(target);
+                try {
+                    DirectoryStream<Path> root = Files.newDirectoryStream(target.getRoot());
+                    result.handles.add(root);
+                    if (!(root instanceof SecureDirectoryStream<Path> secure))
+                        throw new UnsupportedSecureDirectoryException();
+                    result.directory = secure;
+                    for (Path component : target.getParent()) {
+                        result.directory = result.directory.newDirectoryStream(component, LinkOption.NOFOLLOW_LINKS);
+                        result.handles.add(result.directory);
+                    }
+                    return result;
+                } catch (IOException | RuntimeException e) {
+                    try { result.close(); } catch (IOException close) { e.addSuppressed(close); }
+                    throw e;
+                }
+            }
+
+            private void requirePlainEntry(boolean regular) throws IOException {
+                try {
+                    BasicFileAttributes attrs = directory.getFileAttributeView(name, BasicFileAttributeView.class,
+                            LinkOption.NOFOLLOW_LINKS).readAttributes();
+                    if (attrs.isSymbolicLink() || (regular && !attrs.isRegularFile()))
+                        throw new IOException("Unsafe recovery target: " + name);
+                } catch (NoSuchFileException ignored) { }
+            }
+
+            void replace(byte[] bytes, Path attributesSource) throws IOException {
+                requirePlainEntry(true);
+                if (bytes == null) {
+                    // unlinkat semantics: even a final-component swap cannot follow a new symlink.
+                    try { directory.deleteFile(name); } catch (NoSuchFileException ignored) { }
+                    return;
+                }
+                Set<PosixFilePermission> currentPermissions = null;
+                if (attributesSource == null) {
+                    var current = directory.getFileAttributeView(name, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+                    if (current != null) {
+                        try {
+                            var attributes = current.readAttributes();
+                            if (!attributes.isRegularFile()) throw new IOException("Unsafe recovery target: " + name);
+                            currentPermissions = attributes.permissions();
+                        } catch (NoSuchFileException ignored) { }
+                    }
+                }
+                Path temporary = Path.of(".mc-recovery-" + UUID.randomUUID());
+                boolean created = false;
+                try {
+                    try (var channel = directory.newByteChannel(temporary,
+                            Set.of(StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW, LinkOption.NOFOLLOW_LINKS),
+                            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))) {
+                        created = true;
+                        ByteBuffer buffer = ByteBuffer.wrap(bytes);
+                        while (buffer.hasRemaining()) channel.write(buffer);
+                    }
+                    if (attributesSource != null) {
+                        var source = Files.readAttributes(attributesSource, BasicFileAttributes.class);
+                        directory.getFileAttributeView(temporary, BasicFileAttributeView.class,
+                                LinkOption.NOFOLLOW_LINKS).setTimes(source.lastModifiedTime(), source.lastAccessTime(), source.creationTime());
+                        var posix = directory.getFileAttributeView(temporary, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+                        if (posix != null) posix.setPermissions(Files.getPosixFilePermissions(attributesSource));
+                    }
+                    if (currentPermissions != null) {
+                        directory.getFileAttributeView(temporary, PosixFileAttributeView.class,
+                                LinkOption.NOFOLLOW_LINKS).setPermissions(currentPermissions);
+                    }
+                    // A relative atomic rename replaces the entry itself, never its symlink referent.
+                    directory.move(temporary, directory, name);
+                    created = false;
+                } finally {
+                    if (created) directory.deleteFile(temporary);
+                }
+            }
+
+            @Override public void close() throws IOException {
+                IOException failure = null;
+                for (int i = handles.size() - 1; i >= 0; i--) {
+                    try { handles.get(i).close(); }
+                    catch (IOException e) { if (failure == null) failure = e; else failure.addSuppressed(e); }
+                }
+                if (failure != null) throw failure;
+            }
         }
 
         public void discard() throws IOException {

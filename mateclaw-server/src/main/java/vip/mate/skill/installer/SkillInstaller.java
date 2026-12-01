@@ -41,6 +41,19 @@ public class SkillInstaller {
     private final ApplicationEventPublisher eventPublisher;
     private final SkillInstallWorker installWorker;
 
+    private vip.mate.skill.service.SkillEvolutionPolicy evolutionPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setEvolutionPolicy(vip.mate.skill.service.SkillEvolutionPolicy policy) {
+        this.evolutionPolicy = policy;
+    }
+
+    private <T> T executeCreation(Long workspaceId, java.util.function.Supplier<T> commit) {
+        if (evolutionPolicy == null) return commit.get(); // standalone non-Spring fixtures
+        Long owner = workspaceId != null ? workspaceId : SkillService.DEFAULT_WORKSPACE_ID;
+        return evolutionPolicy.executeCreation(owner, commit);
+    }
+
     /** 安装任务追踪 */
     private final ConcurrentHashMap<String, InstallTask> tasks = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Thread> installThreads = new ConcurrentHashMap<>();
@@ -171,46 +184,51 @@ public class SkillInstaller {
                 return;
             }
 
-            // 3. 检查是否已存在（按工作区隔离：只在本工作区 + builtin 范围内查重，
-            //    不同工作区的同名技能可以各自独立安装）
-            boolean exists = skillService.listSkills(request.getWorkspaceId()).stream()
-                    .anyMatch(s -> s.getName().equals(skillName));
-            if (exists && !Boolean.TRUE.equals(request.getOverwrite())) {
-                task.markFailed("Skill '" + skillName + "' already exists. Set overwrite=true to replace.");
-                return;
-            }
+            // Fetching stays outside the lock. Dedup and every commit write
+            // share the same admission mutex as creators and rollback recovery.
+            InstallResult installed = executeCreation(request.getWorkspaceId(), () -> {
+                // 3. 检查是否已存在（按工作区隔离：只在本工作区 + builtin 范围内查重，
+                //    不同工作区的同名技能可以各自独立安装）
+                boolean exists = skillService.listSkills(request.getWorkspaceId()).stream()
+                        .anyMatch(s -> s.getName().equals(skillName));
+                if (exists && !Boolean.TRUE.equals(request.getOverwrite())) {
+                    task.markFailed("Skill '" + skillName + "' already exists. Set overwrite=true to replace.");
+                    return null;
+                }
 
-            if (task.isCancelRequested()) {
-                task.markCancelled();
-                return;
-            }
+                if (task.isCancelRequested()) {
+                    task.markCancelled();
+                    return null;
+                }
 
-            if (!task.beginCommit()) return;
+                if (!task.beginCommit()) return null;
 
-            // 4. Materialize SKILL.md (overwrite on reinstall, keep on first create).
-            workspaceManager.initWorkspace(skillName, bundle.content(), exists, request.getWorkspaceId());
+                // Register first so new-package rollback captures the real pre-install projection.
+                SkillEntity skillEntity = upsertSkillRow(bundle, skillName, exists,
+                        Boolean.TRUE.equals(request.getEnable()), request.getWorkspaceId());
+                workspaceManager.initWorkspace(skillName, bundle.content(), exists, request.getWorkspaceId());
 
-            // 5. Register/update the skill row first so we have an id for the file rows.
-            SkillEntity skillEntity = upsertSkillRow(bundle, skillName, exists,
-                    Boolean.TRUE.equals(request.getEnable()), request.getWorkspaceId());
+                // 6. Persist bundle files: DB is canonical, FS is the materialized cache.
+                //    Empty-bundle guard protects both sides from a malformed bundle
+                //    silently wiping pre-existing scripts/references.
+                boolean force = Boolean.TRUE.equals(request.getForcePrune());
+                persistBundleFiles(skillEntity, bundle, force, "url", request.getWorkspaceId());
 
-            // 6. Persist bundle files: DB is canonical, FS is the materialized cache.
-            //    Empty-bundle guard protects both sides from a malformed bundle
-            //    silently wiping pre-existing scripts/references.
-            boolean force = Boolean.TRUE.equals(request.getForcePrune());
-            persistBundleFiles(skillEntity, bundle, force, "url", request.getWorkspaceId());
+                // 7. Publish event for runtime refresh / sibling-node materialization.
+                eventPublisher.publishEvent(new SkillWorkspaceEvent(
+                        skillName, SkillWorkspaceEvent.Type.INSTALLED,
+                        workspaceManager.resolveConventionPath(skillName, request.getWorkspaceId())));
 
-            // 7. Publish event for runtime refresh / sibling-node materialization.
-            eventPublisher.publishEvent(new SkillWorkspaceEvent(
-                    skillName, SkillWorkspaceEvent.Type.INSTALLED,
-                    workspaceManager.resolveConventionPath(skillName, request.getWorkspaceId())));
+                return InstallResult.builder()
+                        .name(skillName)
+                        .enabled(Boolean.TRUE.equals(request.getEnable()))
+                        .sourceUrl(bundle.sourceUrl())
+                        .sourceType(bundle.sourceType())
+                        .build();
 
-            task.markCompleted(InstallResult.builder()
-                    .name(skillName)
-                    .enabled(Boolean.TRUE.equals(request.getEnable()))
-                    .sourceUrl(bundle.sourceUrl())
-                    .sourceType(bundle.sourceType())
-                    .build());
+            });
+            if (installed == null) return;
+            task.markCompleted(installed);
 
             log.info("Skill '{}' installed successfully from {}", skillName, bundle.sourceUrl());
 
@@ -236,38 +254,38 @@ public class SkillInstaller {
             throw new vip.mate.exception.MateClawException("err.skill.name_required", "Cannot determine skill name from bundle");
         }
 
-        // Workspace-scoped dedup: same-named skills in different workspaces coexist.
-        boolean exists = skillService.listSkills(workspaceId).stream()
-                .anyMatch(s -> s.getName().equals(skillName));
-        if (exists && !overwrite) {
-            throw new vip.mate.exception.MateClawException("err.skill.name_exists",
-                    "Skill '" + skillName + "' already exists. Enable overwrite to replace.");
-        }
+        return executeCreation(workspaceId, () -> {
+            // Workspace-scoped dedup: same-named skills in different workspaces coexist.
+            boolean exists = skillService.listSkills(workspaceId).stream()
+                    .anyMatch(s -> s.getName().equals(skillName));
+            if (exists && !overwrite) {
+                throw new vip.mate.exception.MateClawException("err.skill.name_exists",
+                        "Skill '" + skillName + "' already exists. Enable overwrite to replace.");
+            }
 
-        // Materialize SKILL.md (always overwrite on reinstall path).
-        workspaceManager.initWorkspace(skillName, bundle.content(), exists, workspaceId);
+            // New-package compensation must be captured before the first filesystem write.
+            SkillEntity skillEntity = upsertSkillRow(bundle, skillName, exists, enable, workspaceId);
+            workspaceManager.initWorkspace(skillName, bundle.content(), exists, workspaceId);
 
-        // Register/update skill row first so we have an id to anchor the file rows.
-        SkillEntity skillEntity = upsertSkillRow(bundle, skillName, exists, enable, workspaceId);
+            // DB-canonical, FS-cache. Empty-bundle guard on both sides.
+            persistBundleFiles(skillEntity, bundle, false, "zip", workspaceId);
 
-        // DB-canonical, FS-cache. Empty-bundle guard on both sides.
-        persistBundleFiles(skillEntity, bundle, false, "zip", workspaceId);
+            eventPublisher.publishEvent(new SkillWorkspaceEvent(
+                    skillName, SkillWorkspaceEvent.Type.INSTALLED,
+                    workspaceManager.resolveConventionPath(skillName, workspaceId)));
 
-        eventPublisher.publishEvent(new SkillWorkspaceEvent(
-                skillName, SkillWorkspaceEvent.Type.INSTALLED,
-                workspaceManager.resolveConventionPath(skillName, workspaceId)));
+            int filesCount = (bundle.references() != null ? bundle.references().size() : 0)
+                    + (bundle.scripts() != null ? bundle.scripts().size() : 0) + 1;
 
-        int filesCount = (bundle.references() != null ? bundle.references().size() : 0)
-                + (bundle.scripts() != null ? bundle.scripts().size() : 0) + 1;
+            log.info("Skill '{}' installed from ZIP (v{}, {} files)", skillName, bundle.version(), filesCount);
 
-        log.info("Skill '{}' installed from ZIP (v{}, {} files)", skillName, bundle.version(), filesCount);
-
-        return Map.of(
-                "skillId", skillEntity.getId(),
-                "name", skillName,
-                "version", bundle.version() != null ? bundle.version() : "",
-                "filesCount", filesCount
-        );
+            return Map.of(
+                    "skillId", skillEntity.getId(),
+                    "name", skillName,
+                    "version", bundle.version() != null ? bundle.version() : "",
+                    "filesCount", filesCount
+            );
+        });
     }
 
     /**
