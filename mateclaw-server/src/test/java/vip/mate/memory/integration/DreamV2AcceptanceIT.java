@@ -11,6 +11,7 @@ import vip.mate.agent.AgentGraphBuilder;
 import vip.mate.llm.model.ModelConfigEntity;
 import vip.mate.llm.service.ModelConfigService;
 import vip.mate.memory.MemoryProperties;
+import vip.mate.memory.identity.MemoryScope;
 import vip.mate.memory.archive.MemoryArchiveService;
 import vip.mate.memory.model.DreamReportEntity;
 import vip.mate.memory.model.MemoryRecallEntity;
@@ -79,6 +80,7 @@ class DreamV2AcceptanceIT {
     private void setupDailyNotes(Long agentId) {
         WorkspaceFileEntity note = new WorkspaceFileEntity();
         note.setFilename("memory/2026-04-19.md");
+        note.setScope(MemoryScope.TEAM);
         note.setContent("## 工作记录\n- 讨论了国企信创选型\n- 等保三级对微服务架构的要求\n- CI/CD 推进受阻");
         when(workspaceFileService.listFiles(agentId)).thenReturn(List.of(note));
         when(workspaceFileService.getFile(agentId, "memory/2026-04-19.md")).thenReturn(note);
