@@ -108,6 +108,26 @@ class SkillCuratorJobTest {
     }
 
     @Test
+    void statusExposesCanonicalLearningBudgetForTheRequestedWorkspace() {
+        var policy = org.mockito.Mockito.mock(vip.mate.skill.service.SkillEvolutionPolicy.class);
+        job.setEvolutionPolicy(policy);
+        var budget = new vip.mate.skill.service.SkillEvolutionPolicy.LearningBudget(10, 10, true);
+        when(policy.learningBudget(7L)).thenReturn(budget);
+        assertEquals(budget, job.status(7L).get("learningBudget"));
+        verify(policy).learningBudget(7L);
+        verify(policy, never()).learningBudget(1L);
+    }
+
+    @Test
+    void unlimitedStatusKeepsOccupancyWithoutReportingCapacityReached() {
+        var policy = org.mockito.Mockito.mock(vip.mate.skill.service.SkillEvolutionPolicy.class);
+        job.setEvolutionPolicy(policy);
+        var budget = new vip.mate.skill.service.SkillEvolutionPolicy.LearningBudget(0, 12, false);
+        when(policy.learningBudget(1L)).thenReturn(budget);
+        assertEquals(budget, job.status(1L).get("learningBudget"));
+    }
+
+    @Test
     void allScopeStillReportsAndSkipsLockedUserAndLegacySkills() {
         properties.setScope("ALL");
         SkillEntity locked = candidate(1L, "active", now.minusDays(100)); locked.setLocked(true);

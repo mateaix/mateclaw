@@ -56,7 +56,7 @@ public class SkillReflectionProperties {
     @Max(43_200)
     private int cooldownMinutes = 30;
 
-    /** Hard cap on create/edit/patch actions applied in a single review. */
+    /** Hard cap on planned actions attempted in a single review, including deferrals and rejections. */
     @Min(1)
     @Max(20)
     private int maxActionsPerRun = 3;

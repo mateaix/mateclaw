@@ -214,6 +214,7 @@ public class SkillCuratorJob {
         out.put("config", config);
         out.put("control", control);
         out.put("counts", counts);
+        if (evolutionPolicy != null) out.put("learningBudget", evolutionPolicy.learningBudget(workspaceId));
         String latest = reportStore.latestRunId(workspaceId);
         out.put("lastReport", latest == null ? null : Map.of(
                 "id", latest,

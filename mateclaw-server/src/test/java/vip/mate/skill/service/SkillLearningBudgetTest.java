@@ -21,6 +21,7 @@ class SkillLearningBudgetTest {
     SkillEvolutionPolicy policy;
     JdbcTemplate jdbc;
     SkillLifecycleProperties properties;
+    SkillMapper skillMapper;
     @BeforeEach void setup() throws Exception {
         JdbcDataSource ds=new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:budget_"+UUID.randomUUID()+";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=5000");
@@ -38,7 +39,8 @@ class SkillLearningBudgetTest {
         config.addMapper(SkillMapper.class); config.addMapper(WorkspaceMapper.class); config.addMapper(AuditEventMapper.class);
         var factory=new MybatisSqlSessionFactoryBean(); factory.setDataSource(ds);factory.setConfiguration(config);
         var session=new SqlSessionTemplate(factory.getObject());
-        policy=new SkillEvolutionPolicy(session.getMapper(SkillMapper.class),new DataSourceTransactionManager(ds));
+        skillMapper=session.getMapper(SkillMapper.class);
+        policy=new SkillEvolutionPolicy(skillMapper,new DataSourceTransactionManager(ds));
         properties=new SkillLifecycleProperties();
         policy.configureLearningBudget(properties,session.getMapper(WorkspaceMapper.class),session.getMapper(AuditEventMapper.class));
     }
@@ -101,6 +103,31 @@ class SkillLearningBudgetTest {
             assertEquals(1,Collections.frequency(outcomes,SkillLearningResult.Status.DEFERRED));
             assertEquals(1,policy.learningBudget(1L).used());
         } finally { pool.shutdownNow(); }
+    }
+    @Test void existingStatusHttpEndpointSerializesBudgetFromCanonicalTenantCount() throws Exception {
+        properties.setMaxAgentCreated(1);
+        create(1,"a");
+        var job=new vip.mate.skill.lifecycle.SkillCuratorJob(
+            org.mockito.Mockito.mock(vip.mate.skill.lifecycle.SkillLifecycleService.class),skillMapper,
+            org.mockito.Mockito.mock(vip.mate.skill.lifecycle.SkillCuratorReportStore.class),properties,
+            org.mockito.Mockito.mock(vip.mate.system.service.SystemSettingService.class),
+            org.mockito.Mockito.mock(vip.mate.agent.binding.service.AgentBindingService.class),
+            org.mockito.Mockito.mock(vip.mate.skill.workspace.SkillWorkspaceManager.class),
+            org.mockito.Mockito.mock(vip.mate.skill.lifecycle.CuratorRunNotifier.class),
+            org.mockito.Mockito.mock(vip.mate.skill.lifecycle.SkillConsolidationService.class),
+            org.mockito.Mockito.mock(vip.mate.skill.lifecycle.SkillSnapshotService.class));
+        job.setEvolutionPolicy(policy);
+        var controller=new vip.mate.skill.controller.SkillController(null,null,null,null,null,null,null,null,null,null,null,
+            null,null,null,null,job,null,null,null,null,null);
+        var http=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+        http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/skills/curator/status").header("X-Workspace-Id","1"))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.learningBudget.used").value(1))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.learningBudget.reached").value(true));
+        http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/skills/curator/status").header("X-Workspace-Id","2"))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.learningBudget.used").value(0))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.learningBudget.reached").value(false));
     }
     @Test void failedCountingNeverCallsMutation() {
         properties.setMaxAgentCreated(1);jdbc.execute("DROP TABLE mate_skill");

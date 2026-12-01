@@ -4598,6 +4598,9 @@ export default {
     },
   },
   skillCurator: {
+    learningBudget: '自动新增技能预算',
+    learningBudgetUnlimited: '不限制',
+    learningBudgetReached: '自动新增技能已暂停，仍可改进现有技能和执行手动操作。',
     title: '技能管家',
     desc: '按时间窗口自动归档长期闲置的技能，保持技能目录整洁。',
     stateEnabled: '已部署',

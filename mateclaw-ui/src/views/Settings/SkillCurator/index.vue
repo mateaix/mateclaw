@@ -80,6 +80,16 @@
           <div class="count-cell"><span class="count-num">{{ status.counts.pinned }}</span><span class="count-label">{{ t('skillCurator.pinned') }}</span></div>
           <div class="count-cell"><span class="count-num">{{ status.counts.blockedByBindings }}</span><span class="count-label">{{ t('skillCurator.blockedByBindings') }}</span></div>
         </div>
+        <dl v-if="status.learningBudget" class="kv-list" data-test="learning-budget">
+          <div class="kv-row">
+            <dt>{{ t('skillCurator.learningBudget') }}</dt>
+            <dd>{{ status.learningBudget.used }} / {{ status.learningBudget.limit === 0
+              ? t('skillCurator.learningBudgetUnlimited') : status.learningBudget.limit }}</dd>
+          </div>
+        </dl>
+        <p v-if="status.learningBudget?.reached" class="curator-hint" data-test="learning-budget-reached">
+          {{ t('skillCurator.learningBudgetReached') }}
+        </p>
       </div>
 
       <!-- Config + control timestamps -->
@@ -310,6 +320,7 @@ import { skillApi } from '@/api/index'
 const { t } = useI18n()
 
 interface CuratorStatus {
+  learningBudget?: { limit: number; used: number; reached: boolean }
   config: { enabled: boolean; scope: string; staleAfterDays: number; archiveAfterDays: number; cron: string }
   control: {
     activated: boolean; paused: boolean; consolidate: boolean

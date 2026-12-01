@@ -4506,6 +4506,9 @@ export default {
     },
   },
   skillCurator: {
+    learningBudget: 'Automatic skill creation budget',
+    learningBudgetUnlimited: 'Unlimited',
+    learningBudgetReached: 'Automatic skill creation is paused. Existing skill improvements and manual actions remain available.',
     title: 'Skill Curator',
     desc: 'Automatically archives long-idle skills on a time window to keep the skill catalog tidy.',
     stateEnabled: 'Deployed',
