@@ -32,6 +32,17 @@ public final class MessageMetadataJson {
     private MessageMetadataJson() {
     }
 
+    /** Read a textual metadata field across native JSON and H2 string-literal storage. */
+    public static String textValue(String raw, String field) {
+        try {
+            var node = MAPPER.readTree(normalize(raw));
+            var value = node == null ? null : node.get(field);
+            return value != null && value.isTextual() ? value.asText() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /**
      * Return the metadata as plain JSON text, unwrapping one layer of string
      * encoding when present. Returns the input unchanged when it is already

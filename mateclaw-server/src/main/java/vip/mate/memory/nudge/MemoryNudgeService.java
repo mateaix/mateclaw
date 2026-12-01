@@ -19,6 +19,8 @@ import vip.mate.memory.MemoryProperties;
 import vip.mate.memory.service.StructuredMemoryCandidate;
 import vip.mate.memory.service.StructuredMemoryService;
 import vip.mate.workspace.conversation.ConversationService;
+import vip.mate.workspace.conversation.MessageMetadataJson;
+import vip.mate.memory.identity.MemoryOwnerResolver;
 import vip.mate.workspace.conversation.model.MessageEntity;
 
 import java.time.Instant;
@@ -64,13 +66,6 @@ public class MemoryNudgeService {
         if (!properties.isNudgeEnabled()) {
             return;
         }
-        // Gate per-owner isolation on the lifecycle prefetch path (the only
-        // auto-injector of PERSONAL structured memory); otherwise write shared
-        // so nudged entries are not stranded in an unread PERSONAL bucket.
-        if (!properties.isLifecycleMediatorEnabled()) {
-            ownerKey = null;
-        }
-
         // Check turn interval
         if (properties.getNudgeTurnInterval() <= 0
                 || messageCount % properties.getNudgeTurnInterval() != 0) {
@@ -108,6 +103,16 @@ public class MemoryNudgeService {
         if (recent.size() < 4) {
             log.debug("[Nudge] Not enough messages to review ({}), skipping", recent.size());
             return false;
+        }
+
+        if (ownerKey != null && !ownerKey.isBlank() && !MemoryOwnerResolver.SYSTEM_OWNER.equals(ownerKey)) {
+            for (MessageEntity message : recent) {
+                if ("user".equals(message.getRole()) && !ownerKey.equals(MessageMetadataJson.textValue(
+                        message.getMetadata(), MemoryOwnerResolver.MESSAGE_OWNER_KEY))) {
+                    log.debug("[Nudge] Skipping history without matching turn ownership for agent={}", agentId);
+                    return false;
+                }
+            }
         }
 
         // 2. Build transcript

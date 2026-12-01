@@ -90,6 +90,7 @@ class MemorySummarizationCooldownTest {
     private static MessageEntity message(String role, String content) {
         MessageEntity message = new MessageEntity();
         message.setRole(role);
+        message.setMetadata("{\"memoryOwnerKey\":\"user:alice\"}");
         message.setContent(content);
         return message;
     }

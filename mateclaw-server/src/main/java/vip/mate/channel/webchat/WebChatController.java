@@ -3,6 +3,7 @@ package vip.mate.channel.webchat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import vip.mate.memory.identity.MemoryOwnerResolver;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.AllArgsConstructor;
@@ -243,7 +244,10 @@ public class WebChatController {
                     // Regenerate reuses the already-persisted seed user row —
                     // inserting again would duplicate it.
                     var savedUser = conversationService
-                            .saveMessage(conversationId, "user", message, userParts);
+                            .saveMessage(conversationId, "user", message, userParts, "completed", 0, 0, null, null,
+                                    objectMapper.createObjectNode().put(MemoryOwnerResolver.MESSAGE_OWNER_KEY,
+                                            MemoryOwnerResolver.ownerOf(ChatOrigin.web(conversationId, visitorId, webWsId, null)
+                                                    .withSender(null, "api", null))).toString());
                     originMessageId = savedUser == null ? null : savedUser.getId();
                 }
 

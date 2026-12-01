@@ -14,6 +14,7 @@ import vip.mate.agent.AgentGraphBuilder;
 import vip.mate.llm.model.ModelConfigEntity;
 import vip.mate.llm.service.ModelConfigService;
 import vip.mate.memory.MemoryProperties;
+import vip.mate.memory.event.ConversationCompletedEvent;
 import vip.mate.workspace.conversation.ConversationService;
 import vip.mate.workspace.conversation.model.ConversationEntity;
 import vip.mate.workspace.conversation.model.MessageEntity;
@@ -22,6 +23,7 @@ import vip.mate.workspace.document.WorkspaceFileService;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -201,6 +203,91 @@ class MemorySummarizationOwnerSafetyTest {
         assertNoTranscriptOrMemoryAccess("opaque-worker-id");
     }
 
+    @Test
+    void apiIdentityIsNotRejectedAsForeignConsoleOwner() {
+        source("integration-account", "api-session");
+        enableExtraction("api-session");
+        service.analyzeAndUpdateMemory(7L, "api-session", "api:visitor-a");
+        assertPersonalWrite("api:visitor-a");
+    }
+
+    @Test
+    void manualExtractionRejectsMissingDurableTurnOwnership() {
+        source("alice", "console-session");
+        enableExtraction("console-session");
+        conversations.listMessages("console-session").get(0).setMetadata(null);
+        assertThrows(IllegalArgumentException.class,
+                () -> service.analyzeAndUpdateMemory(7L, "console-session"));
+    }
+
+    @Test
+    void manualApiConversationIsRejectedInsteadOfCopiedToAccountMemory() {
+        source("alice", "console-session");
+        enableExtraction("console-session");
+        conversations.listMessages("console-session").get(0).setMetadata("{\"memoryOwnerKey\":\"api:visitor-a\"}");
+        assertThrows(IllegalArgumentException.class,
+                () -> service.analyzeAndUpdateMemory(7L, "console-session"));
+        verifyNoInteractions(files, model);
+    }
+
+    @Test
+    void apiCompletionUsesOnlyCurrentTurnAndTrustedOwner() {
+        source("integration-account", "api-session");
+        enableExtraction("api-session");
+        service.analyzeCompletedTurn(new ConversationCompletedEvent(7L, "api-session",
+                "Remember this personal preference", "Preference acknowledged", 10, "web", "api:visitor-a"));
+        assertPersonalWrite("api:visitor-a");
+        verify(conversations, never()).listMessages("api-session");
+        verify(model).call(argThat((Prompt prompt) -> {
+            assertFalse(prompt.getContents().contains("synthetic-private-fact"));
+            return true;
+        }));
+    }
+
+    @Test
+    void cronAggregateUsesItsWorkspaceAndCurrentTurnEvenWithoutAgentBinding() {
+        var aggregate = source("system", "tasks_1");
+        aggregate.setAgentId(null);
+        aggregate.setWorkspaceId(1L);
+        when(conversations.isAgentInWorkspace(7L, 1L)).thenReturn(true);
+        enableExtraction("tasks_1");
+        service.analyzeCompletedTurn(new ConversationCompletedEvent(7L, "tasks_1",
+                "Remember this scheduled operational fact", "Verified", 10, "cron", "system"));
+        verify(files).saveFile(7L, "MEMORY.md", "synthetic-private-fact");
+        verify(conversations, never()).listMessages("tasks_1");
+    }
+
+    @Test
+    void foreignWorkspaceCronAggregateIsRejected() {
+        var aggregate = source("system", "tasks_1");
+        aggregate.setAgentId(null);
+        aggregate.setWorkspaceId(1L);
+        assertThrows(IllegalArgumentException.class, () -> service.analyzeCompletedTurn(
+                new ConversationCompletedEvent(7L, "tasks_1", "Remember this", "ok", 10, "cron", "system")));
+        assertNoTranscriptOrMemoryAccess("tasks_1");
+    }
+
+    @Test
+    void consoleCompletionDoesNotReadEarlierApiHistory() {
+        source("alice", "console-session");
+        enableExtraction("console-session");
+        service.analyzeCompletedTurn(new ConversationCompletedEvent(7L, "console-session",
+                "Remember this new console preference", "Acknowledged", 10, "web", "user:alice"));
+        assertPersonalWrite("user:alice");
+        verify(conversations, never()).listMessages("console-session");
+        verify(model).call(argThat((Prompt prompt) -> !prompt.getContents().contains("synthetic-private-fact")));
+    }
+
+    @Test
+    void manualExtractionAcceptsH2EncodedDurableOwnership() throws Exception {
+        source("alice", "console-session");
+        enableExtraction("console-session");
+        conversations.listMessages("console-session").get(0).setMetadata(
+                new ObjectMapper().writeValueAsString("{\"memoryOwnerKey\":\"user:alice\"}"));
+        service.analyzeAndUpdateMemory(7L, "console-session");
+        assertPersonalWrite("user:alice");
+    }
+
     private ConversationEntity source(String username, String conversationId) {
         var source = new ConversationEntity();
         source.setConversationId(conversationId);
@@ -213,6 +300,7 @@ class MemorySummarizationOwnerSafetyTest {
     private void enableExtraction(String conversationId) {
         var message = new MessageEntity();
         message.setRole("user");
+        message.setMetadata("{\"memoryOwnerKey\":\"user:alice\"}");
         message.setContent("Remember this personal preference: synthetic-private-fact");
         when(conversations.listMessages(conversationId)).thenReturn(List.of(message));
         when(models.getDefaultModel()).thenReturn(new ModelConfigEntity());

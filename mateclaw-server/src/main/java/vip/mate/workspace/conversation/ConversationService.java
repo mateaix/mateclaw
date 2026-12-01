@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import vip.mate.memory.identity.MemoryOwnerResolver;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -934,6 +935,12 @@ public class ConversationService {
      */
     @Transactional
     public RegenerateSeed prepareRegenerate(String conversationId) {
+        return prepareRegenerate(conversationId, null);
+    }
+
+    /** Reject reattribution before deleting any persisted assistant history. */
+    @Transactional
+    public RegenerateSeed prepareRegenerate(String conversationId, String expectedOwner) {
         List<MessageEntity> all = listMessages(conversationId);
         int i = all.size() - 1;
         while (i >= 0 && !"user".equals(all.get(i).getRole())) {
@@ -943,6 +950,10 @@ public class ConversationService {
             return null;
         }
         MessageEntity seed = all.get(i);
+        if (expectedOwner != null && !expectedOwner.equals(MessageMetadataJson.textValue(
+                seed.getMetadata(), MemoryOwnerResolver.MESSAGE_OWNER_KEY))) {
+            throw new IllegalArgumentException("Cannot regenerate a turn with a different or unknown memory owner");
+        }
         if (i + 1 < all.size()) {
             rewindToMessage(conversationId, all.get(i + 1).getId());
         }
@@ -1817,6 +1828,13 @@ public class ConversationService {
         return conversationMapper.selectOne(
                 new LambdaQueryWrapper<ConversationEntity>()
                         .eq(ConversationEntity::getConversationId, conversationId));
+    }
+
+    /** Validate the agent binding of workspace-wide scheduled-task evidence. */
+    public boolean isAgentInWorkspace(Long agentId, Long workspaceId) {
+        if (agentId == null || workspaceId == null) return false;
+        var agent = agentMapper.selectById(agentId);
+        return agent != null && workspaceId.equals(agent.getWorkspaceId());
     }
 
     /** User-facing Chat endpoints may not append turns to worker evidence sessions. */

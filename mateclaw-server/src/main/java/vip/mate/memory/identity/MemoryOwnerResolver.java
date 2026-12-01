@@ -28,11 +28,18 @@ public class MemoryOwnerResolver {
     /** Owner key used for cron-triggered and identity-less invocations. */
     public static final String SYSTEM_OWNER = "system";
 
+    public static final String MESSAGE_OWNER_KEY = "memoryOwnerKey";
+
     /**
      * Resolve the owner key for the given origin. Never returns null; falls
      * back to {@link #SYSTEM_OWNER} when no usable identity is present.
      */
     public String resolve(ChatOrigin origin) {
+        return ownerOf(origin);
+    }
+
+    /** Pure attribution shared by persistence paths that already have a trusted origin. */
+    public static String ownerOf(ChatOrigin origin) {
         if (origin == null || origin.cronOrigin()) {
             return SYSTEM_OWNER;
         }

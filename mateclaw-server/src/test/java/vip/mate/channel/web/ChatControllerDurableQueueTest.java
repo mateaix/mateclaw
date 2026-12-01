@@ -22,6 +22,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
 
 class ChatControllerDurableQueueTest {
 
@@ -111,7 +112,7 @@ class ChatControllerDurableQueueTest {
                 LocalDateTime.now(), LocalDateTime.now(), 42L, null);
         when(queue.claimNext(eq("conv"), any(), any())).thenReturn(java.util.Optional.of(input));
         var saved = new vip.mate.workspace.conversation.model.MessageEntity(); saved.setId(101L);
-        when(conversations.saveMessage("conv", "user", "old queued text", List.of(), "queued"))
+        when(conversations.saveMessage("conv", "user", "old queued text", List.of(), "queued", 0, 0, null, null, "{\"memoryOwnerKey\":\"user:alice\"}"))
                 .thenReturn(saved);
         when(queue.bindMessage(eq(92L), any(), eq(101L), any())).thenReturn(true);
         when(queue.consume(eq(92L), any(), any())).thenReturn(true);
@@ -131,7 +132,7 @@ class ChatControllerDurableQueueTest {
                 emitter,
                 new java.util.concurrent.atomic.AtomicBoolean(false), "alice", "http://localhost");
 
-        org.mockito.Mockito.verify(conversations).saveMessage("conv", "user", "old queued text", List.of(), "queued");
+        verify(conversations).saveMessage("conv", "user", "old queued text", List.of(), "queued", 0, 0, null, null, "{\"memoryOwnerKey\":\"user:alice\"}");
         org.mockito.Mockito.verify(queue).bindMessage(eq(92L), any(), eq(101L), any());
         org.mockito.Mockito.verify(queue).consume(eq(92L), any(), any());
         assertThat(emitter.events.toString()).contains("queued_input_skipped", "old queued text");
@@ -149,7 +150,7 @@ class ChatControllerDurableQueueTest {
                 LocalDateTime.now(), LocalDateTime.now(), 42L, 0L);
         when(queue.claimNext(eq("conv"), any(), any())).thenReturn(java.util.Optional.of(input));
         var saved = new vip.mate.workspace.conversation.model.MessageEntity(); saved.setId(102L);
-        when(conversations.saveMessage("conv", "user", "unselected queued text", List.of(), "queued"))
+        when(conversations.saveMessage("conv", "user", "unselected queued text", List.of(), "queued", 0, 0, null, null, "{\"memoryOwnerKey\":\"user:alice\"}"))
                 .thenReturn(saved);
         when(queue.bindMessage(eq(94L), any(), eq(102L), any())).thenReturn(true);
         when(queue.consume(eq(94L), any(), any())).thenReturn(true);
@@ -171,7 +172,7 @@ class ChatControllerDurableQueueTest {
                 emitter, new java.util.concurrent.atomic.AtomicBoolean(false), "alice", "http://localhost");
 
         org.mockito.Mockito.verify(runs).queuedSelectionStillCurrent(any());
-        org.mockito.Mockito.verify(conversations).saveMessage("conv", "user", "unselected queued text", List.of(), "queued");
+        verify(conversations).saveMessage("conv", "user", "unselected queued text", List.of(), "queued", 0, 0, null, null, "{\"memoryOwnerKey\":\"user:alice\"}");
         org.mockito.Mockito.verify(queue).consume(eq(94L), any(), any());
         assertThat(emitter.events.toString()).contains("queued_input_skipped", "unselected queued text");
         org.mockito.Mockito.verifyNoInteractions(agents);

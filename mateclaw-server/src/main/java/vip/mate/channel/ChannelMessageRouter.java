@@ -30,6 +30,7 @@ import vip.mate.workspace.conversation.model.MessageEntity;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import vip.mate.memory.identity.MemoryOwnerResolver;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -828,7 +829,10 @@ public class ChannelMessageRouter {
             List<MessageContentPart> parts = message.getContentParts();
             String attributedContent = applyGroupTag(message, message.getContent());
             MessageEntity savedUser = conversationService.saveMessage(
-                    conversationId, "user", attributedContent, parts);
+                    conversationId, "user", attributedContent, parts, "completed", 0, 0, null, null,
+                    objectMapper.createObjectNode().put(MemoryOwnerResolver.MESSAGE_OWNER_KEY,
+                            MemoryOwnerResolver.ownerOf(chatOriginFactory.from(channelEntity, message, conversationId, null)))
+                            .toString());
 
             // 构建 prompt（语音输入时注入场景提示词）
             String promptText = buildPromptFromParts(message.getContent(), parts, message.getInputMode());
@@ -1600,7 +1604,10 @@ public class ChannelMessageRouter {
         // (Web channel today; future streaming IM channels inherit it).
         String attributedContent = applyGroupTag(message, message.getContent());
         MessageEntity savedUser = conversationService.saveMessage(
-                conversationId, "user", attributedContent, parts);
+                conversationId, "user", attributedContent, parts, "completed", 0, 0, null, null,
+                    objectMapper.createObjectNode().put(MemoryOwnerResolver.MESSAGE_OWNER_KEY,
+                            MemoryOwnerResolver.ownerOf(chatOriginFactory.from(channelEntity, message, conversationId, null)))
+                            .toString());
 
         String promptText = buildPromptFromParts(message.getContent(), parts, message.getInputMode());
         promptText = applyGroupTag(message, promptText);

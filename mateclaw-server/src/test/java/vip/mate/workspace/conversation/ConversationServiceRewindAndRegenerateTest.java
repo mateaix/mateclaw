@@ -21,6 +21,7 @@ import vip.mate.workspace.conversation.repository.MessageMapper;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -181,4 +182,31 @@ class ConversationServiceRewindAndRegenerateTest {
 
         assertThat(service.prepareRegenerate("conv-1")).isNull();
     }
+    @Test
+    void regenerateRejectsDifferentApiOwnerBeforeDeletingReply() {
+        var user = msg(1, "user", "Remember private api fact");
+        user.setMetadata("{\"memoryOwnerKey\":\"api:alice\"}");
+        when(messageMapper.selectList(any())).thenReturn(List.of(user, msg(2, "assistant", "original reply")));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.prepareRegenerate("conv-1", "api:bob"));
+        verify(messageMapper, never()).delete(any());
+    }
+
+    @Test
+    void regenerateRejectsUnknownOwnerBeforeDeletingReply() {
+        when(messageMapper.selectList(any())).thenReturn(List.of(msg(1, "user", "legacy"), msg(2, "assistant", "reply")));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.prepareRegenerate("conv-1", "user:alice"));
+        verify(messageMapper, never()).delete(any());
+    }
+
+    @Test
+    void regenerateAcceptsMatchingH2EncodedApiOwner() throws Exception {
+        var user = msg(1, "user", "Remember api fact");
+        user.setMetadata(objectMapper.writeValueAsString("{\"memoryOwnerKey\":\"api:alice\"}"));
+        when(messageMapper.selectList(any())).thenReturn(List.of(user));
+        assertThat(service.prepareRegenerate("conv-1", "api:alice").seedMessageId()).isEqualTo(1L);
+        verify(messageMapper, never()).delete(any());
+    }
+
 }
