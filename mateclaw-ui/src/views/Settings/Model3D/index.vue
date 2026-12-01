@@ -28,6 +28,7 @@
           <select v-model="settings.model3dProvider" class="form-input" :disabled="!settings.model3dEnabled">
             <option value="auto">{{ t('settings.model3dProviderOptions.auto') }}</option>
             <option value="hunyuan-3d">{{ t('settings.model3dProviderOptions.hunyuan') }}</option>
+            <option value="meshy">{{ t('settings.model3dProviderOptions.meshy') }}</option>
           </select>
         </div>
       </div>
@@ -56,6 +57,19 @@
           <div class="setting-item">
             <div class="setting-info">
               <div class="setting-hint">{{ t('settings.hints.hunyuan3dInfo') }}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="provider-section">
+        <div class="provider-header">
+          <span class="provider-name">{{ t('settings.model3dProviderOptions.meshy') }}</span>
+          <span class="provider-tag">{{ t('settings.model3dProviderTags.requiresApiKey') }}</span>
+        </div>
+        <div class="settings-card">
+          <div class="setting-item">
+            <div class="setting-info">
+              <div class="setting-hint">{{ t('settings.hints.meshy3dInfo') }}</div>
             </div>
           </div>
         </div>

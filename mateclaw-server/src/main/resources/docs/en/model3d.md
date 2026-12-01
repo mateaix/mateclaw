@@ -8,7 +8,7 @@ Text-to-3D and image-to-3D in one tool call. Configure the credentials once and 
 
 | Aspect | Detail |
 |---|---|
-| **Current provider** | Tencent Hunyuan 3D (`ai3d.tencentcloudapi.com`, region `ap-guangzhou`) |
+| **Providers** | Tencent Hunyuan 3D (`ai3d.tencentcloudapi.com`, region `ap-guangzhou`), described below, and [Meshy](#using-meshy-as-the-provider) (`api.meshy.ai`) |
 | **Available models** | `HY-3D-3.1` / `HY-3D-3.0` / `HY-3D-Express` |
 | **Output format** | `.glb` (binary GLTF, single file with embedded textures, rendered inline by `<model-viewer>`) |
 | **Latency** | 1–3 minutes (Pro slower, Rapid faster) |
@@ -71,7 +71,7 @@ Go to **Settings → 3D Generation**:
 
 - **Enable 3D model generation**: on
 - **Preferred 3D provider**: pick `Tencent Hunyuan 3D`
-- **Provider fallback**: leave on (only one provider exists today, but the toggle is forward-looking)
+- **Provider fallback**: leave on (if Meshy is configured as well, it is tried when Hunyuan 3D rejects a submission)
 
 Click **Save System Settings**.
 
@@ -104,13 +104,49 @@ Expected flow:
 
 ---
 
+## Using Meshy as the provider
+
+[Meshy](https://www.meshy.ai) is a second provider behind the same `model3d_generate` tool. It authenticates with a single API key, so it needs none of the Tencent Cloud setup above.
+
+| Aspect | Detail |
+|---|---|
+| **Endpoint** | `https://api.meshy.ai` (see the [Meshy API docs](https://docs.meshy.ai/en/api)) |
+| **Models** | `meshy-7.1` (default) / `meshy-6` / `meshy-6-lite` (fastest, fewest credits) |
+| **Modes** | Text-to-3D, image-to-3D, multi-view (2–4 images of the same object) |
+| **Output** | `.glb`, optional PBR materials, optional untextured white model |
+| **Auth scheme** | Bearer API key (`msy_...`) |
+
+Setup:
+
+1. Create an API key at **[meshy.ai → API keys](https://www.meshy.ai/settings/api)**. Generation consumes Meshy credits from that account.
+2. In **Models & Credentials**, open the **Meshy** card (registered by the V209 migration) and paste the key into **API Key**. Leave **Base URL** at `https://api.meshy.ai`.
+3. In **Settings → 3D Generation**, enable 3D generation and set **Preferred 3D provider** to `Meshy`. With `Auto Select`, Hunyuan 3D is tried first when both providers are configured; with **Provider fallback** on, the other one is tried if the preferred provider rejects the submission.
+
+How a request maps onto Meshy:
+
+| Request | Meshy call |
+|---|---|
+| `prompt` only | `POST /openapi/v2/text-to-3d` with `mode=preview`, then `mode=refine` to texture the mesh. Both steps run under one MateClaw task; progress shows 0–50 % for the mesh and 50–100 % for the textures. |
+| `prompt` only, `enableTexture=false` | Preview only. The untextured mesh is returned and no refine step is billed. |
+| `imageUrl` | `POST /openapi/v1/image-to-3d`, one task. |
+| several reference images | `POST /openapi/v1/multi-image-to-3d`, one task, first image is the front view. |
+
+Notes:
+
+- Prompts are limited to 800 characters; longer prompts are rejected before any credits are spent.
+- A model id Meshy does not serve (for example `HY-3D-3.1`) falls back to `meshy-7.1`.
+- If texturing fails after the mesh succeeded, the error message includes the Meshy preview task ID, so the mesh that was already billed can still be downloaded from your Meshy account.
+- `HTTP 402` means the account is out of credits or its plan has no API access.
+
+---
+
 ## Tool parameters (`model3d_generate`)
 
 | Param | Type | Required | Description |
 |---|---|---|---|
-| `prompt` | String | Yes\* | Text description, up to 1024 UTF-8 chars |
+| `prompt` | String | Yes\* | Text description, up to 1024 UTF-8 chars (800 on Meshy) |
 | `imageUrl` | String | Yes\* | Reference image URL (image-to-3D mode) |
-| `model` | String | No | `HY-3D-3.1` (default) / `HY-3D-3.0` / `HY-3D-Express` |
+| `model` | String | No | Hunyuan 3D: `HY-3D-3.1` (default) / `HY-3D-3.0` / `HY-3D-Express`. Meshy: `meshy-7.1` (default) / `meshy-6` / `meshy-6-lite` |
 | `enableTexture` | Boolean | No | `true` (default) / `false` (white-model, Pro only) |
 | `enablePbr` | Boolean | No | `true` enables PBR materials (richer rendering, Pro only, default `false`) |
 
