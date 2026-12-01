@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.BeanUtils;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
@@ -156,18 +157,27 @@ public class SkillRoutinePromoter {
         ToolContext toolContext = buildToolContext(candidate, conversationIds);
         String result = skillManageTool.skillManageAs(SkillOrigin.ROUTINE, "create", name, content,
                 null, null, null, toolContext);
-        boolean created = result != null && !result.startsWith("Error")
-                && !result.startsWith("Security scan BLOCKED");
-        boolean alreadyCovered = result != null && result.contains("already exists");
-        if (!created && !alreadyCovered) {
+        boolean created = result != null && result.startsWith(
+                "Skill '" + name + "' created successfully (security scan: PASSED).");
+        if (!created) {
             log.info("[SkillRoutine] Candidate {} rejected by skill_manage: {}", candidate.getId(), result);
             return false;
         }
 
-        candidate.setStatus(SkillRoutineCandidateEntity.STATUS_PROMOTED);
-        candidate.setPromotedSkillName(name);
-        candidate.setPromotedAt(LocalDateTime.now());
-        candidateMapper.updateById(candidate);
+        // Preserve the caller's observing state if persistence rejects or throws.
+        SkillRoutineCandidateEntity promoted = new SkillRoutineCandidateEntity();
+        BeanUtils.copyProperties(candidate, promoted);
+        promoted.setStatus(SkillRoutineCandidateEntity.STATUS_PROMOTED);
+        promoted.setPromotedSkillName(name);
+        promoted.setPromotedAt(LocalDateTime.now());
+        if (candidateMapper.updateById(promoted) != 1) {
+            log.warn("[SkillRoutine] Candidate {} promotion update did not affect exactly one row",
+                    candidate.getId());
+            return false;
+        }
+        candidate.setStatus(promoted.getStatus());
+        candidate.setPromotedSkillName(promoted.getPromotedSkillName());
+        candidate.setPromotedAt(promoted.getPromotedAt());
         log.info("[SkillRoutine] Promoted routine '{}' → skill '{}' for agent={} ({} occurrences over {} days)",
                 candidate.getSignature(), name, candidate.getAgentId(),
                 candidate.getOccurrenceCount(), candidate.getDistinctDayCount());
