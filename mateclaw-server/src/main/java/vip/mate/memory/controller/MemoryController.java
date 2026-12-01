@@ -4,11 +4,24 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import vip.mate.workspace.conversation.ConversationService;
 import vip.mate.common.result.R;
 import vip.mate.workspace.core.annotation.RequireWorkspaceRole;
 import vip.mate.memory.MemoryProperties;
-import vip.mate.memory.service.*;
+import vip.mate.memory.service.DreamMode;
+import vip.mate.memory.service.DreamReport;
+import vip.mate.memory.service.MemoryEmergenceService;
+import vip.mate.memory.service.MemoryRecallService;
+import vip.mate.memory.service.MemorySummarizationService;
+import vip.mate.memory.service.StructuredMemoryConsolidationService;
 import vip.mate.memory.scheduler.DreamingScheduler;
 import vip.mate.workspace.document.WorkspaceFileService;
 import vip.mate.workspace.document.model.WorkspaceFileEntity;
@@ -38,6 +51,7 @@ public class MemoryController {
     private final DreamingScheduler dreamingScheduler;
     private final WorkspaceFileService workspaceFileService;
     private final StructuredMemoryConsolidationService structuredConsolidationService;
+    private final ConversationService conversationService;
 
     @Operation(summary = "手动触发 always-on 结构化记忆整合（user/feedback，合并去重过时条目）")
     @PostMapping("/{agentId}/structured-consolidation")
@@ -101,10 +115,19 @@ public class MemoryController {
     @RequireWorkspaceRole("member")
     public R<Map<String, String>> triggerSummarize(
             @PathVariable Long agentId,
-            @PathVariable String conversationId) {
+            @PathVariable String conversationId,
+            Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()
+                || authentication instanceof AnonymousAuthenticationToken
+                || !conversationService.isConversationOwner(conversationId, authentication.getName())) {
+            return R.fail(403, "无权访问该会话");
+        }
         try {
             summarizationService.analyzeAndUpdateMemory(agentId, conversationId);
             return R.ok(Map.of("status", "completed"));
+        } catch (IllegalArgumentException e) {
+            log.debug("[Memory] Manual extraction source rejected for agent={}, conv={}", agentId, conversationId);
+            return R.fail(400, "会话不可用于该智能体的记忆提取");
         } catch (Exception e) {
             log.error("[Memory] Manual summarization failed for agent={}, conv={}: {}",
                     agentId, conversationId, e.getMessage(), e);

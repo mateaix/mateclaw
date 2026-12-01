@@ -14,6 +14,7 @@ import vip.mate.llm.service.ModelConfigService;
 import vip.mate.memory.MemoryProperties;
 import vip.mate.workspace.conversation.ConversationService;
 import vip.mate.workspace.conversation.model.MessageEntity;
+import vip.mate.workspace.conversation.model.ConversationEntity;
 import vip.mate.workspace.document.WorkspaceFileService;
 
 import java.util.List;
@@ -31,6 +32,13 @@ class MemorySummarizationCooldownTest {
     @BeforeEach
     void setUp() {
         conversations = mock(ConversationService.class);
+        when(conversations.findByConversationId(any())).thenAnswer(invocation -> {
+            var source = new ConversationEntity();
+            source.setConversationId(invocation.getArgument(0));
+            source.setAgentId(1L);
+            source.setUsername("alice");
+            return source;
+        });
         WorkspaceFileService files = mock(WorkspaceFileService.class);
         ModelConfigService models = mock(ModelConfigService.class);
         graphBuilder = mock(AgentGraphBuilder.class);
