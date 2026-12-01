@@ -1,22 +1,27 @@
 package vip.mate.workspace.document;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import vip.mate.memory.identity.MemoryScope;
 import vip.mate.workspace.document.event.WorkspaceFileChangedEvent;
 import vip.mate.workspace.document.model.WorkspaceFileEntity;
 import vip.mate.workspace.document.repository.WorkspaceFileMapper;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -68,6 +73,55 @@ public class WorkspaceFileService {
                         .in(WorkspaceFileEntity::getScope, MemoryScope.TEAM, MemoryScope.GLOBAL)
                         .orderByAsc(WorkspaceFileEntity::getId),
                 false);
+    }
+
+    /** Immutable source identity and bytes used by background transformations. */
+    public record FileSnapshot(Long id, Long agentId, String filename, String ownerKey,
+                               String scope, String content) {}
+
+    /** Read exactly one owner bucket; a missing row is not a writable snapshot. */
+    public FileSnapshot readSnapshot(Long agentId, String filename, String ownerKey) {
+        WorkspaceFileEntity row = isPersonalOwner(ownerKey)
+                ? getMemoryFile(agentId, filename, ownerKey) : getFile(agentId, filename);
+        return row == null ? null : new FileSnapshot(row.getId(), row.getAgentId(), row.getFilename(),
+                row.getOwnerKey(), row.getScope(), row.getContent());
+    }
+
+    /**
+     * Compare exact content under a short database lock, then update only that row.
+     * Java equality avoids case-insensitive database collations accepting stale edits.
+     */
+    @Transactional
+    public boolean replaceSnapshotContent(FileSnapshot expected, String content) {
+        if (expected == null || expected.id() == null) {
+            return false;
+        }
+        WorkspaceFileEntity current = fileMapper.selectOne(new LambdaQueryWrapper<WorkspaceFileEntity>()
+                .eq(WorkspaceFileEntity::getId, expected.id()).last("FOR UPDATE"));
+        if (current == null || current.getDeleted() != null && current.getDeleted() != 0
+                || !Objects.equals(expected.agentId(), current.getAgentId())
+                || !Objects.equals(expected.filename(), current.getFilename())
+                || !Objects.equals(expected.ownerKey(), current.getOwnerKey())
+                || !Objects.equals(expected.scope(), current.getScope())
+                || !Objects.equals(expected.content(), current.getContent())) {
+            return false;
+        }
+        int changed = fileMapper.update(null, new LambdaUpdateWrapper<WorkspaceFileEntity>()
+                .eq(WorkspaceFileEntity::getId, expected.id())
+                .set(WorkspaceFileEntity::getContent, content)
+                .set(WorkspaceFileEntity::getFileSize, content == null ? 0L : (long) content.getBytes(StandardCharsets.UTF_8).length)
+                .set(WorkspaceFileEntity::getUpdateTime, LocalDateTime.now()));
+        if (changed != 1) {
+            throw new IllegalStateException("Locked workspace file update did not affect exactly one row");
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                eventPublisher.publishEvent(new WorkspaceFileChangedEvent(expected.agentId(), expected.filename(),
+                        MemoryScope.isShared(expected.scope())));
+            }
+        });
+        return true;
     }
 
     /**

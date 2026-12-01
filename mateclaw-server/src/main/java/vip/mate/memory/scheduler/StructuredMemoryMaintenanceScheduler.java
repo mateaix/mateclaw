@@ -64,9 +64,9 @@ public class StructuredMemoryMaintenanceScheduler {
 
         lastRunTime = LocalDateTime.now();
         log.info("[StructuredConsolidation] Cycle done: agents={}, buckets={}, updated={}, "
-                        + "skipped(small)={}, skipped(cap)={}, failed={}, entries {}->{}",
+                        + "skipped(small)={}, skipped(cap)={}, skipped(conflict)={}, failed={}, entries {}->{}",
                 agents, total.ownersConsolidated, total.updated,
-                total.skippedSmall, total.skippedOverCap, total.failed,
+                total.skippedSmall, total.skippedOverCap, total.skippedConflict, total.failed,
                 total.entriesBefore, total.entriesAfter);
     }
 }

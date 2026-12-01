@@ -65,6 +65,7 @@ public class MemoryController {
             out.put("updated", s.updated);
             out.put("skippedSmall", s.skippedSmall);
             out.put("skippedOverCap", s.skippedOverCap);
+            out.put("skippedConflict", s.skippedConflict);
             out.put("failed", s.failed);
             out.put("entriesBefore", s.entriesBefore);
             out.put("entriesAfter", s.entriesAfter);

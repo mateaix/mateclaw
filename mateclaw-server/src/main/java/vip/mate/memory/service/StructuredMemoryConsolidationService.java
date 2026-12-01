@@ -14,6 +14,7 @@ import vip.mate.agent.prompt.PromptLoader;
 import vip.mate.llm.model.ModelConfigEntity;
 import vip.mate.llm.service.ModelConfigService;
 import vip.mate.memory.MemoryProperties;
+import vip.mate.workspace.document.WorkspaceFileService.FileSnapshot;
 
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
@@ -42,6 +43,8 @@ import java.util.List;
 @RequiredArgsConstructor
 public class StructuredMemoryConsolidationService {
 
+    private static final int CONFLICT = -2;
+
     private final StructuredMemoryService structuredMemoryService;
     private final ModelConfigService modelConfigService;
     private final AgentGraphBuilder agentGraphBuilder;
@@ -58,6 +61,7 @@ public class StructuredMemoryConsolidationService {
         public int updated;              // buckets actually rewritten
         public int skippedSmall;         // buckets below the min-entries gate
         public int skippedOverCap;       // buckets deferred to a later run by the per-run cap
+        public int skippedConflict;      // source changed while the model was running
         public int failed;               // buckets whose LLM/parse/write raised
         public int entriesBefore;
         public int entriesAfter;
@@ -67,6 +71,7 @@ public class StructuredMemoryConsolidationService {
             updated += o.updated;
             skippedSmall += o.skippedSmall;
             skippedOverCap += o.skippedOverCap;
+            skippedConflict += o.skippedConflict;
             failed += o.failed;
             entriesBefore += o.entriesBefore;
             entriesAfter += o.entriesAfter;
@@ -84,7 +89,8 @@ public class StructuredMemoryConsolidationService {
 
         for (String type : structuredMemoryService.alwaysOnTypes()) {
             for (String ownerKey : structuredMemoryService.consolidatableOwnerKeys(agentId, type)) {
-                String content = structuredMemoryService.readTypeRaw(agentId, type, ownerKey);
+                FileSnapshot snapshot = structuredMemoryService.readTypeSnapshot(agentId, type, ownerKey);
+                String content = snapshot == null ? "" : snapshot.content();
                 int count = structuredMemoryService.countEntries(content);
                 if (count < properties.getStructuredConsolidationMinEntries()) {
                     stats.skippedSmall++;
@@ -98,12 +104,13 @@ public class StructuredMemoryConsolidationService {
                 stats.ownersConsolidated++;
                 stats.entriesBefore += count;
                 try {
-                    int after = consolidateBucket(agentId, type, ownerKey, content, count);
+                    int after = consolidateBucket(agentId, type, ownerKey, snapshot, count);
                     if (after >= 0) {
                         stats.updated++;
                         stats.entriesAfter += after;
                     } else {
-                        stats.entriesAfter += count; // no write — bucket unchanged
+                        if (after == CONFLICT) stats.skippedConflict++;
+                        stats.entriesAfter += count; // baseline estimate for this attempt; no write by this run
                     }
                 } catch (Exception e) {
                     stats.failed++;
@@ -121,7 +128,8 @@ public class StructuredMemoryConsolidationService {
      * rewritten, or {@code -1} when nothing was written (LLM declined, produced
      * unparseable output, or would not have reduced the entry count).
      */
-    private int consolidateBucket(Long agentId, String type, String ownerKey, String content, int count) {
+    private int consolidateBucket(Long agentId, String type, String ownerKey, FileSnapshot snapshot, int count) {
+        String content = snapshot.content();
         BeanOutputConverter<ConsolidationResult> converter = new BeanOutputConverter<>(ConsolidationResult.class);
         String systemPrompt = PromptLoader.loadPrompt("memory/consolidate-structured-system");
         String userPrompt = PromptLoader.loadPrompt("memory/consolidate-structured-user")
@@ -171,7 +179,12 @@ public class StructuredMemoryConsolidationService {
             return -1;
         }
 
-        structuredMemoryService.replaceTypeEntries(agentId, type, ownerKey, consolidated, "consolidation");
+        if (!structuredMemoryService.replaceTypeEntriesIfUnchanged(agentId, type, ownerKey, consolidated,
+                "consolidation", snapshot)) {
+            log.info("[StructuredConsolidation] Skipped changed source for agent={} type={} owner={}",
+                    agentId, type, ownerKey);
+            return CONFLICT;
+        }
         log.info("[StructuredConsolidation] agent={} type={} owner={} consolidated {} -> {} entries",
                 agentId, type, ownerKey, count, consolidated.size());
         return consolidated.size();

@@ -6,6 +6,8 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.context.ApplicationEventPublisher;
 import vip.mate.memory.MemoryProperties;
 import vip.mate.workspace.document.WorkspaceFileService;
+import vip.mate.workspace.document.WorkspaceFileService.FileSnapshot;
+import vip.mate.memory.identity.MemoryScope;
 
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
@@ -219,10 +221,14 @@ class StructuredMemoryPrefetchTest {
         LinkedHashMap<String, String> entries = new LinkedHashMap<>();
         entries.put("a", "consolidated value");   // existing key — keeps its date
         entries.put("b", "newly merged fact");    // new key — inherits newest prior date
-        svc.replaceTypeEntries(AGENT_ID, "user", null, entries, "consolidation");
+        var existing = files.getFile(AGENT_ID, "structured/user.md");
+        var snapshot = new FileSnapshot(1L, AGENT_ID, "structured/user.md", "", MemoryScope.TEAM,
+                existing == null ? "" : existing.getContent());
+        when(files.replaceSnapshotContent(any(), anyString())).thenReturn(true);
+        assertTrue(svc.replaceTypeEntriesIfUnchanged(AGENT_ID, "user", null, entries, "consolidation", snapshot));
 
         ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
-        verify(files).saveFile(eq(AGENT_ID), eq("structured/user.md"), captor.capture());
+        verify(files).replaceSnapshotContent(eq(snapshot), captor.capture());
         String written = captor.getValue();
 
         // The existing key keeps its original date; the merged key inherits it too;
@@ -248,10 +254,14 @@ class StructuredMemoryPrefetchTest {
 
         LinkedHashMap<String, String> entries = new LinkedHashMap<>();
         entries.put("preferred_language", "默认使用中文回答。");
-        svc.replaceTypeEntries(AGENT_ID, "user", null, entries, "consolidation");
+        var existing = files.getFile(AGENT_ID, "structured/user.md");
+        var snapshot = new FileSnapshot(1L, AGENT_ID, "structured/user.md", "", MemoryScope.TEAM,
+                existing == null ? "" : existing.getContent());
+        when(files.replaceSnapshotContent(any(), anyString())).thenReturn(true);
+        assertTrue(svc.replaceTypeEntriesIfUnchanged(AGENT_ID, "user", null, entries, "consolidation", snapshot));
 
         ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
-        verify(files).saveFile(eq(AGENT_ID), eq("structured/user.md"), content.capture());
+        verify(files).replaceSnapshotContent(eq(snapshot), content.capture());
         assertTrue(content.getValue().contains("| Scope: user | Stability: durable"));
         assertTrue(content.getValue().contains("| Evidence: 1 | Expires: never | Explicit: true"));
     }
@@ -267,10 +277,14 @@ class StructuredMemoryPrefetchTest {
         LinkedHashMap<String, String> entries = new LinkedHashMap<>();
         entries.put("reply_style", "偏好简洁直接的回答。");
         entries.put("language", "始终用中文回答。");
-        svc.replaceTypeEntries(AGENT_ID, "user", null, entries, "consolidation");
+        var existing = files.getFile(AGENT_ID, "structured/user.md");
+        var snapshot = new FileSnapshot(1L, AGENT_ID, "structured/user.md", "", MemoryScope.TEAM,
+                existing == null ? "" : existing.getContent());
+        when(files.replaceSnapshotContent(any(), anyString())).thenReturn(true);
+        assertTrue(svc.replaceTypeEntriesIfUnchanged(AGENT_ID, "user", null, entries, "consolidation", snapshot));
 
         ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
-        verify(files).saveFile(eq(AGENT_ID), eq("structured/user.md"), captor.capture());
+        verify(files).replaceSnapshotContent(eq(snapshot), captor.capture());
         String written = captor.getValue();
 
         assertTrue(written.contains("## reply_style"), "key header must be written");

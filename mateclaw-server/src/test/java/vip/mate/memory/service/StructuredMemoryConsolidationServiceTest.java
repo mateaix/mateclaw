@@ -11,6 +11,8 @@ import org.springframework.ai.chat.prompt.Prompt;
 import vip.mate.agent.AgentGraphBuilder;
 import vip.mate.llm.service.ModelConfigService;
 import vip.mate.memory.MemoryProperties;
+import vip.mate.workspace.document.WorkspaceFileService.FileSnapshot;
+import vip.mate.memory.identity.MemoryScope;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -42,6 +44,7 @@ class StructuredMemoryConsolidationServiceTest {
         props.setStructuredConsolidationMinEntries(8);
 
         // One always-on type, one shared bucket — a single bucket per agent.
+        when(memory.replaceTypeEntriesIfUnchanged(anyLong(), anyString(), any(), any(), anyString(), any())).thenReturn(true);
         when(memory.alwaysOnTypes()).thenReturn(List.of("user"));
         when(memory.consolidatableOwnerKeys(eq(AGENT_ID), eq("user"))).thenReturn(java.util.Arrays.asList((String) null));
 
@@ -63,36 +66,36 @@ class StructuredMemoryConsolidationServiceTest {
         StructuredMemoryConsolidationService.ConsolidationStats stats = svc.consolidateAgent(AGENT_ID);
 
         assertEquals(0, stats.ownersConsolidated);
-        verify(memory, never()).readTypeRaw(anyLong(), anyString(), any());
-        verify(memory, never()).replaceTypeEntries(anyLong(), anyString(), any(), any(), anyString());
+        verify(memory, never()).readTypeSnapshot(anyLong(), anyString(), any());
+        verify(memory, never()).replaceTypeEntriesIfUnchanged(anyLong(), anyString(), any(), any(), anyString(), any());
     }
 
     @Test
     @DisplayName("buckets below the min-entries gate are skipped without an LLM call")
     void minEntriesSkips() {
         StructuredMemoryConsolidationService svc = newService(null);
-        when(memory.readTypeRaw(AGENT_ID, "user", null)).thenReturn("small");
+        when(memory.readTypeSnapshot(AGENT_ID, "user", null)).thenReturn(snapshot("small"));
         when(memory.countEntries("small")).thenReturn(5); // < 8
 
         StructuredMemoryConsolidationService.ConsolidationStats stats = svc.consolidateAgent(AGENT_ID);
 
         assertEquals(1, stats.skippedSmall);
         assertEquals(0, stats.ownersConsolidated);
-        verify(memory, never()).replaceTypeEntries(anyLong(), anyString(), any(), any(), anyString());
+        verify(memory, never()).replaceTypeEntriesIfUnchanged(anyLong(), anyString(), any(), any(), anyString(), any());
     }
 
     @Test
     @DisplayName("unparseable LLM output is skipped, leaving the bucket untouched")
     void invalidJsonSkips() {
         StructuredMemoryConsolidationService svc = newService("this is not json at all");
-        when(memory.readTypeRaw(AGENT_ID, "user", null)).thenReturn("body");
+        when(memory.readTypeSnapshot(AGENT_ID, "user", null)).thenReturn(snapshot("body"));
         when(memory.countEntries("body")).thenReturn(10);
 
         StructuredMemoryConsolidationService.ConsolidationStats stats = svc.consolidateAgent(AGENT_ID);
 
         assertEquals(1, stats.ownersConsolidated);
         assertEquals(0, stats.updated);
-        verify(memory, never()).replaceTypeEntries(anyLong(), anyString(), any(), any(), anyString());
+        verify(memory, never()).replaceTypeEntriesIfUnchanged(anyLong(), anyString(), any(), any(), anyString(), any());
     }
 
     @Test
@@ -100,13 +103,13 @@ class StructuredMemoryConsolidationServiceTest {
     void shouldUpdateFalseSkips() {
         StructuredMemoryConsolidationService svc =
                 newService("{\"shouldUpdate\":false,\"entries\":[],\"reason\":\"already concise\"}");
-        when(memory.readTypeRaw(AGENT_ID, "user", null)).thenReturn("body");
+        when(memory.readTypeSnapshot(AGENT_ID, "user", null)).thenReturn(snapshot("body"));
         when(memory.countEntries("body")).thenReturn(10);
 
         StructuredMemoryConsolidationService.ConsolidationStats stats = svc.consolidateAgent(AGENT_ID);
 
         assertEquals(0, stats.updated);
-        verify(memory, never()).replaceTypeEntries(anyLong(), anyString(), any(), any(), anyString());
+        verify(memory, never()).replaceTypeEntriesIfUnchanged(anyLong(), anyString(), any(), any(), anyString(), any());
     }
 
     @Test
@@ -116,14 +119,14 @@ class StructuredMemoryConsolidationServiceTest {
                 + "{\"key\":\"a\",\"content\":\"x\"},{\"key\":\"b\",\"content\":\"y\"},{\"key\":\"c\",\"content\":\"z\"}"
                 + "],\"reason\":\"split\"}";
         StructuredMemoryConsolidationService svc = newService(reply);
-        when(memory.readTypeRaw(AGENT_ID, "user", null)).thenReturn("body");
+        when(memory.readTypeSnapshot(AGENT_ID, "user", null)).thenReturn(snapshot("body"));
         when(memory.countEntries("body")).thenReturn(2); // 3 produced > 2 existing
         props.setStructuredConsolidationMinEntries(2);
 
         StructuredMemoryConsolidationService.ConsolidationStats stats = svc.consolidateAgent(AGENT_ID);
 
         assertEquals(0, stats.updated);
-        verify(memory, never()).replaceTypeEntries(anyLong(), anyString(), any(), any(), anyString());
+        verify(memory, never()).replaceTypeEntriesIfUnchanged(anyLong(), anyString(), any(), any(), anyString(), any());
     }
 
     @Test
@@ -133,7 +136,7 @@ class StructuredMemoryConsolidationServiceTest {
                 + "{\"key\":\"reply_style\",\"content\":\"concise\"},{\"key\":\"language\",\"content\":\"chinese\"}"
                 + "],\"reason\":\"merged duplicates\"}";
         StructuredMemoryConsolidationService svc = newService(reply);
-        when(memory.readTypeRaw(AGENT_ID, "user", null)).thenReturn("body");
+        when(memory.readTypeSnapshot(AGENT_ID, "user", null)).thenReturn(snapshot("body"));
         when(memory.countEntries("body")).thenReturn(10);
 
         StructuredMemoryConsolidationService.ConsolidationStats stats = svc.consolidateAgent(AGENT_ID);
@@ -144,8 +147,28 @@ class StructuredMemoryConsolidationServiceTest {
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<LinkedHashMap<String, String>> captor = ArgumentCaptor.forClass(LinkedHashMap.class);
-        verify(memory).replaceTypeEntries(eq(AGENT_ID), eq("user"), isNull(), captor.capture(), eq("consolidation"));
+        verify(memory).replaceTypeEntriesIfUnchanged(eq(AGENT_ID), eq("user"), isNull(), captor.capture(), eq("consolidation"), eq(snapshot("body")));
         assertEquals(2, captor.getValue().size());
         assertTrue(captor.getValue().containsKey("reply_style"));
     }
+    @Test
+    void conflictIsCountedSeparatelyAndAggregated() {
+        var svc = newService("{\"shouldUpdate\":true,\"entries\":[{\"key\":\"a\",\"content\":\"x\"}]}");
+        when(memory.readTypeSnapshot(AGENT_ID, "user", null)).thenReturn(snapshot("body"));
+        when(memory.countEntries("body")).thenReturn(10);
+        when(memory.replaceTypeEntriesIfUnchanged(anyLong(), anyString(), any(), any(), anyString(), any()))
+                .thenReturn(false);
+        var stats = svc.consolidateAgent(AGENT_ID);
+        assertEquals(1, stats.skippedConflict);
+        assertEquals(0, stats.updated);
+        assertEquals(0, stats.failed);
+        var total = new StructuredMemoryConsolidationService.ConsolidationStats();
+        total.add(stats);
+        assertEquals(1, total.skippedConflict);
+    }
+
+    private FileSnapshot snapshot(String content) {
+        return new FileSnapshot(1L, AGENT_ID, "structured/user.md", "", MemoryScope.TEAM, content);
+    }
+
 }

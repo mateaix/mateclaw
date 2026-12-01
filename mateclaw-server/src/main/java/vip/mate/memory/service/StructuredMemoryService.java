@@ -7,6 +7,8 @@ import org.springframework.stereotype.Service;
 import vip.mate.common.text.Shingles;
 import vip.mate.memory.event.MemoryWriteEvent;
 import vip.mate.workspace.document.WorkspaceFileService;
+import vip.mate.workspace.document.WorkspaceFileService.FileSnapshot;
+import vip.mate.memory.identity.MemoryScope;
 import vip.mate.workspace.document.model.WorkspaceFileEntity;
 
 import java.time.LocalDate;
@@ -524,6 +526,12 @@ public class StructuredMemoryService {
         return readFileSafe(agentId, toFilename(type), ownerKey);
     }
 
+    /** Read a strict immutable baseline for consolidation; storage failures propagate. */
+    public FileSnapshot readTypeSnapshot(Long agentId, String type, String ownerKey) {
+        validateType(type);
+        return workspaceFileService.readSnapshot(agentId, toFilename(type), ownerKey);
+    }
+
     /** Count the {@code ## key} entries in a structured file's raw Markdown. */
     public int countEntries(String rawContent) {
         return (rawContent == null || rawContent.isBlank()) ? 0 : parseSections(rawContent).size();
@@ -550,6 +558,7 @@ public class StructuredMemoryService {
     }
 
     /**
+     * Replace entries only while the immutable pre-model snapshot still matches.
      * Atomically replace all entries of a structured type with a consolidated set,
      * re-serialized in the canonical {@code ## key / content / > Source | Updated}
      * format. Used by the nightly consolidation pass to shrink always-on memory.
@@ -560,10 +569,18 @@ public class StructuredMemoryService {
      * date among the existing entries. This keeps recency/LRU semantics intact —
      * consolidation must not make a batch of old facts look freshly written.
      */
-    public void replaceTypeEntries(Long agentId, String type, String ownerKey,
-                                   LinkedHashMap<String, String> entries, String source) {
+    public boolean replaceTypeEntriesIfUnchanged(Long agentId, String type, String ownerKey,
+                                                 LinkedHashMap<String, String> entries, String source,
+                                                 FileSnapshot expected) {
         validateType(type);
         String filename = toFilename(type);
+        if (expected == null || !Objects.equals(agentId, expected.agentId())
+                || !filename.equals(expected.filename())
+                || (isPersonal(ownerKey)
+                    ? !MemoryScope.PERSONAL.equals(expected.scope()) || !Objects.equals(ownerKey, expected.ownerKey())
+                    : !MemoryScope.isShared(expected.scope()))) {
+            return false;
+        }
         String lockKey = agentId + ":" + (ownerKey == null ? "" : ownerKey) + ":" + filename;
         ReentrantLock lock = fileLocks.computeIfAbsent(lockKey, k -> new ReentrantLock());
         lock.lock();
@@ -572,7 +589,7 @@ public class StructuredMemoryService {
             Map<String, String> keyToDate = new HashMap<>();
             Map<String, String> keyToDurability = new HashMap<>();
             String newestDate = "";
-            for (Map.Entry<String, String> s : parseSections(readFileSafe(agentId, filename, ownerKey)).entrySet()) {
+            for (Map.Entry<String, String> s : parseSections(expected.content() == null ? "" : expected.content()).entrySet()) {
                 String d = extractUpdated(s.getValue());
                 if (!d.isEmpty()) {
                     keyToDate.put(s.getKey(), d);
@@ -598,9 +615,12 @@ public class StructuredMemoryService {
                   .append("\n> Source: ").append(src).append(" | Updated: ").append(date)
                   .append(keyToDurability.getOrDefault(key, ""));
             }
-            saveStructured(agentId, filename, sb.toString(), ownerKey);
+            if (!workspaceFileService.replaceSnapshotContent(expected, sb.toString())) {
+                return false;
+            }
             log.info("[StructuredMemory] Replaced {} entries in '{}' for agent={} owner={} (source={})",
                     entries.size(), filename, agentId, ownerKey, src);
+            return true;
         } finally {
             lock.unlock();
         }
