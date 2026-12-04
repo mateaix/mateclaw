@@ -158,6 +158,18 @@ export const mcpCatalog: McpCatalogEntry[] = [
     credentialKeys: [{ key: 'SENTRY_ACCESS_TOKEN', required: true }],
   },
   {
+    key: 'logbrew',
+    name: 'LogBrew',
+    description: 'Investigate errors with their logs, traces and releases',
+    docsUrl: 'https://docs.logbrew.co/guides/mcp',
+    config: {
+      transport: 'streamable_http',
+      url: 'https://logbrew.co/mcp',
+      headersJson: JSON.stringify({ Authorization: 'Bearer YOUR_READ_KEY' }, null, 2),
+    },
+    credentialKeys: [{ key: 'Authorization', required: true }],
+  },
+  {
     key: 'stripe',
     name: 'Stripe',
     description: 'Payment processing and financial infrastructure tools',
