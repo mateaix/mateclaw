@@ -110,10 +110,10 @@ Expected flow:
 
 | Aspect | Detail |
 |---|---|
-| **Endpoint** | `https://api.meshy.ai` (see the [Meshy API docs](https://docs.meshy.ai/en/api)) |
+| **Endpoint** | `https://api.meshy.ai` (Meshy API v2, see the [Meshy API docs](https://docs.meshy.ai/api/v2)) |
 | **Models** | `meshy-7.1` (default) / `meshy-6` / `meshy-6-lite` (fastest, fewest credits) |
 | **Modes** | Text-to-3D, image-to-3D, multi-view (2–4 images of the same object) |
-| **Output** | `.glb`, optional PBR materials, optional untextured white model |
+| **Output** | `.glb` textured with Meshy 7 (`texture_model: meshy-7`), optional PBR materials, optional untextured white model |
 | **Auth scheme** | Bearer API key (`msy_...`) |
 
 Setup:
@@ -126,17 +126,19 @@ How a request maps onto Meshy:
 
 | Request | Meshy call |
 |---|---|
-| `prompt` only | `POST /openapi/v2/text-to-3d` with `mode=preview`, then `mode=refine` to texture the mesh. Both steps run under one MateClaw task; progress shows 0–50 % for the mesh and 50–100 % for the textures. |
-| `prompt` only, `enableTexture=false` | Preview only. The untextured mesh is returned and no refine step is billed. |
-| `imageUrl` | `POST /openapi/v1/image-to-3d`, one task. |
-| several reference images | `POST /openapi/v1/multi-image-to-3d`, one task, first image is the front view. |
+| `prompt` only | `POST /openapi/v2/text-to-3d` with `should_texture: true` and `texture_model: meshy-7`: mesh and textures in one task. |
+| `prompt` only, `enableTexture=false` | Same call with `should_texture: false`: the untextured mesh, and no texture is billed. |
+| `imageUrl` | `POST /openapi/v2/image-to-3d`, one task. |
+| several reference images | `POST /openapi/v2/multi-image-to-3d`, one task, first image is the front view. |
+
+Every task is then read on `GET /openapi/v2/tasks/{id}`; the GLB comes from `output.model_urls.glb`. Meshy keeps the files for 3 days.
 
 Notes:
 
 - Prompts are limited to 800 characters; longer prompts are rejected before any credits are spent.
 - A model id Meshy does not serve (for example `HY-3D-3.1`) falls back to `meshy-7.1`.
-- If texturing fails after the mesh succeeded, the error message includes the Meshy preview task ID, so the mesh that was already billed can still be downloaded from your Meshy account.
-- `HTTP 402` means the account is out of credits or its plan has no API access.
+- Errors show Meshy's error `code` and message. `HTTP 402` means the account is out of credits, reached a credit limit, or its plan has no API access. `HTTP 429` with `pending_task_limit_reached` means too many Meshy tasks are queued or running: wait for one to finish.
+- A failed task whose type is `timeout`, `service_unavailable` or `server_error` is a temporary Meshy-side failure and can be retried as is.
 
 ---
 

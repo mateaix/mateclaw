@@ -22,13 +22,11 @@ import vip.mate.tool.model3d.Model3dSubmitResult;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Meshy provider — async submit/poll against the Meshy OpenAPI
- * (<a href="https://docs.meshy.ai/en/api">docs.meshy.ai</a>).
+ * Meshy provider — async submit/poll against Meshy API v2
+ * (<a href="https://docs.meshy.ai/api/v2">docs.meshy.ai/api/v2</a>).
  *
  * <h3>Credentials</h3>
  * Resolved from the {@code mate_model_provider} entry {@code provider_id='meshy'}.
@@ -37,26 +35,29 @@ import java.util.concurrent.ConcurrentHashMap;
  * (default {@code https://api.meshy.ai}).
  *
  * <h3>API surface</h3>
+ * Every mode is one Meshy task:
  * <ul>
- *   <li>Text to 3D — {@code POST /openapi/v2/text-to-3d}. Meshy splits this into
- *       two tasks: {@code mode=preview} builds the untextured mesh, then
- *       {@code mode=refine} textures it. {@link #submit} creates the preview;
- *       {@link #checkStatus} creates the refine task once the preview succeeds
- *       and keeps polling it under the same provider task id.</li>
- *   <li>Image to 3D — {@code POST /openapi/v1/image-to-3d}, one textured task.</li>
- *   <li>Multi-image to 3D — {@code POST /openapi/v1/multi-image-to-3d}, 2 to 4
- *       views of the same object, one textured task.</li>
- *   <li>Every create call returns {@code {"result": "<task id>"}};
- *       {@code GET <same path>/<task id>} reports {@code status} in
- *       {PENDING, IN_PROGRESS, SUCCEEDED, FAILED, CANCELED}, {@code progress}
- *       0-100, the GLB in {@code model_urls.glb} and a failure reason in
- *       {@code task_error.message}.</li>
+ *   <li>Text to 3D — {@code POST /openapi/v2/text-to-3d} with
+ *       {@code should_texture} (no {@code mode}: Meshy retires preview/refine
+ *       on March 15, 2027).</li>
+ *   <li>Image to 3D — {@code POST /openapi/v2/image-to-3d}.</li>
+ *   <li>Multi-image to 3D — {@code POST /openapi/v2/multi-image-to-3d}, 2 to 4
+ *       views of the same object.</li>
+ *   <li>A create returns {@code 202} with the task object ({@code id});
+ *       {@code GET /openapi/v2/tasks/{id}} reads every task type: {@code status}
+ *       in {PENDING, IN_PROGRESS, SUCCEEDED, FAILED, CANCELED}, {@code progress}
+ *       0-100, the GLB in {@code output.model_urls.glb} and a failure in
+ *       {@code task_error} ({@code type}, {@code code}, {@code message}).</li>
+ *   <li>A textured task needs {@code texture_model}; this provider sends
+ *       {@code meshy-7} (PBR maps, any geometry model). A rejected request
+ *       returns {@code {type, code, message}}, and errors branch on {@code code}.</li>
  * </ul>
  *
  * <h3>Result delivery contract</h3>
  * Same as {@link HunyuanModel3dProvider}: on success {@link #checkStatus} returns
  * {@code TaskPollResult.succeeded(null, null, <json>)} where {@code <json>} is
- * {@code {"modelUrl": "<glb-url>", "format": "glb"}}.
+ * {@code {"modelUrl": "<glb-url>", "format": "glb"}}. Meshy keeps the files for
+ * 3 days.
  */
 @Slf4j
 @Component
@@ -65,35 +66,25 @@ public class MeshyModel3dProvider implements Model3dGenerationProvider {
     static final String PROVIDER_ID = "meshy";
     static final String DEFAULT_BASE_URL = "https://api.meshy.ai";
     static final String TEXT_PATH = "/openapi/v2/text-to-3d";
-    static final String IMAGE_PATH = "/openapi/v1/image-to-3d";
-    static final String MULTI_IMAGE_PATH = "/openapi/v1/multi-image-to-3d";
+    static final String IMAGE_PATH = "/openapi/v2/image-to-3d";
+    static final String MULTI_IMAGE_PATH = "/openapi/v2/multi-image-to-3d";
+    static final String TASKS_PATH = "/openapi/v2/tasks";
 
     static final String DEFAULT_MODEL = "meshy-7.1";
     static final List<String> MODELS = List.of("meshy-7.1", "meshy-6", "meshy-6-lite");
+    /**
+     * Texture model for every textured task. Meshy 7 takes any geometry model,
+     * makes PBR maps, and costs the same as the other texture models.
+     */
+    static final String TEXTURE_MODEL = "meshy-7";
 
     /** Meshy rejects longer prompts with HTTP 400. */
     static final int MAX_PROMPT_LENGTH = 800;
     /** Meshy rejects more than four views with HTTP 400. */
     static final int MAX_VIEWS = 4;
 
-    // The provider task id carries the endpoint family, so checkStatus polls the
-    // right path without re-reading the serialized request.
-    private static final String TEXT_PREFIX = "text:";
-    private static final String IMAGE_PREFIX = "image:";
-    private static final String MULTI_PREFIX = "multi:";
-
-    /** Forget text jobs that were never polled to a terminal state. */
-    private static final long TEXT_JOB_TTL_MS = 2 * 60 * 60 * 1000L;
-
     private final ObjectMapper objectMapper;
     private final ModelProviderService modelProviderService;
-
-    /**
-     * Text jobs in flight, keyed by preview task id. AsyncTaskService fixes the
-     * provider task id at submission and fails every unfinished task on restart,
-     * so the preview-to-refine link only has to live as long as this process.
-     */
-    private final Map<String, TextJob> textJobs = new ConcurrentHashMap<>();
 
     public MeshyModel3dProvider(ObjectMapper objectMapper,
                                 ModelProviderService modelProviderService) {
@@ -134,16 +125,14 @@ public class MeshyModel3dProvider implements Model3dGenerationProvider {
 
     private record Credentials(String apiKey, String baseUrl) {}
 
-    private record TextJob(boolean texture, boolean pbr, String refineTaskId, long createdAt) {
-        TextJob withRefine(String id) {
-            return new TextJob(texture, pbr, id, createdAt);
-        }
-    }
-
     /** One HTTP exchange: status code plus parsed JSON body (never null). */
     private record ApiResponse(int status, JsonNode body) {
         boolean ok() {
             return status >= 200 && status < 300;
+        }
+
+        String code() {
+            return body.path("code").asText("");
         }
     }
 
@@ -213,21 +202,23 @@ public class MeshyModel3dProvider implements Model3dGenerationProvider {
         return ordered.size() > MAX_VIEWS ? ordered.subList(0, MAX_VIEWS) : ordered;
     }
 
-    ObjectNode buildPreviewBody(Model3dGenerationRequest request) {
-        ObjectNode body = objectMapper.createObjectNode();
-        body.put("mode", "preview");
-        body.put("prompt", request.getPrompt().trim());
+    /** Model, texture and output fields shared by every create call. */
+    private void putGenerationOptions(ObjectNode body, Model3dGenerationRequest request) {
         body.put("ai_model", resolveModel(request.getModel()));
+        boolean texture = !Boolean.FALSE.equals(request.getEnableTexture());
+        body.put("should_texture", texture);
+        if (texture) {
+            // Required on every textured v2 task; Meshy ignores it without textures.
+            body.put("texture_model", TEXTURE_MODEL);
+            body.put("enable_pbr", Boolean.TRUE.equals(request.getEnablePbr()));
+        }
         body.putArray("target_formats").add("glb");
-        return body;
     }
 
-    ObjectNode buildRefineBody(String previewTaskId, boolean pbr) {
+    ObjectNode buildTextBody(Model3dGenerationRequest request) {
         ObjectNode body = objectMapper.createObjectNode();
-        body.put("mode", "refine");
-        body.put("preview_task_id", previewTaskId);
-        body.put("enable_pbr", pbr);
-        body.putArray("target_formats").add("glb");
+        body.put("prompt", request.getPrompt().trim());
+        putGenerationOptions(body, request);
         return body;
     }
 
@@ -239,12 +230,7 @@ public class MeshyModel3dProvider implements Model3dGenerationProvider {
             ArrayNode urls = body.putArray("image_urls");
             images.forEach(urls::add);
         }
-        body.put("ai_model", resolveModel(request.getModel()));
-        boolean texture = !Boolean.FALSE.equals(request.getEnableTexture());
-        body.put("should_texture", texture);
-        // Meshy rejects enable_pbr without textures.
-        body.put("enable_pbr", texture && Boolean.TRUE.equals(request.getEnablePbr()));
-        body.putArray("target_formats").add("glb");
+        putGenerationOptions(body, request);
         return body;
     }
 
@@ -258,12 +244,9 @@ public class MeshyModel3dProvider implements Model3dGenerationProvider {
         try {
             List<String> images = collectImages(request);
             String path;
-            String prefix;
             ObjectNode body;
             if (!images.isEmpty()) {
-                boolean multi = images.size() > 1;
-                path = multi ? MULTI_IMAGE_PATH : IMAGE_PATH;
-                prefix = multi ? MULTI_PREFIX : IMAGE_PREFIX;
+                path = images.size() > 1 ? MULTI_IMAGE_PATH : IMAGE_PATH;
                 body = buildImageBody(request, images);
             } else if (StringUtils.hasText(request.getPrompt())) {
                 if (request.getPrompt().trim().length() > MAX_PROMPT_LENGTH) {
@@ -271,8 +254,7 @@ public class MeshyModel3dProvider implements Model3dGenerationProvider {
                             "Meshy 的 prompt 最长 " + MAX_PROMPT_LENGTH + " 个字符，请精简后重试");
                 }
                 path = TEXT_PATH;
-                prefix = TEXT_PREFIX;
-                body = buildPreviewBody(request);
+                body = buildTextBody(request);
             } else {
                 return Model3dSubmitResult.failure(id(),
                         "缺少必要参数：请提供 prompt（文生 3D）或 imageUrl（图生 3D）");
@@ -284,20 +266,17 @@ public class MeshyModel3dProvider implements Model3dGenerationProvider {
                 log.warn("[Meshy] Submit to {} failed: {}", path, error);
                 return Model3dSubmitResult.failure(id(), error);
             }
-            String taskId = resp.body().path("result").asText(null);
+            // v2 returns the task object; Text to 3D also repeats the id in `result`.
+            String taskId = resp.body().path("id").asText(null);
+            if (!StringUtils.hasText(taskId)) {
+                taskId = resp.body().path("result").asText(null);
+            }
             if (!StringUtils.hasText(taskId)) {
                 return Model3dSubmitResult.failure(id(), "Meshy 未返回任务 ID");
             }
-            if (TEXT_PREFIX.equals(prefix)) {
-                evictStaleTextJobs();
-                textJobs.put(taskId, new TextJob(
-                        !Boolean.FALSE.equals(request.getEnableTexture()),
-                        Boolean.TRUE.equals(request.getEnablePbr()),
-                        null, System.currentTimeMillis()));
-            }
             log.info("[Meshy] Submitted {} task {} (model={})",
                     path, taskId, body.path("ai_model").asText());
-            return Model3dSubmitResult.success(prefix + taskId, id());
+            return Model3dSubmitResult.success(taskId, id());
         } catch (Exception e) {
             log.error("[Meshy] Submit error: {}", e.getMessage(), e);
             return Model3dSubmitResult.failure(id(), e.getMessage());
@@ -314,18 +293,17 @@ public class MeshyModel3dProvider implements Model3dGenerationProvider {
             return TaskPollResult.failed("Meshy 任务 ID 为空");
         }
         try {
-            if (providerTaskId.startsWith(IMAGE_PREFIX)) {
-                return pollSingleTask(creds, IMAGE_PATH,
-                        providerTaskId.substring(IMAGE_PREFIX.length()));
+            ApiResponse resp = call(creds, "GET", TASKS_PATH + "/" + providerTaskId, null);
+            if (!resp.ok()) {
+                return pollHttpFailure(resp, providerTaskId);
             }
-            if (providerTaskId.startsWith(MULTI_PREFIX)) {
-                return pollSingleTask(creds, MULTI_IMAGE_PATH,
-                        providerTaskId.substring(MULTI_PREFIX.length()));
-            }
-            String previewId = providerTaskId.startsWith(TEXT_PREFIX)
-                    ? providerTaskId.substring(TEXT_PREFIX.length())
-                    : providerTaskId;
-            return pollTextJob(creds, previewId);
+            JsonNode task = resp.body();
+            return switch (task.path("status").asText("")) {
+                case "SUCCEEDED" -> success(task);
+                case "FAILED", "CANCELED" -> TaskPollResult.failed(describeTaskFailure(task));
+                case "IN_PROGRESS" -> TaskPollResult.running(progressOf(task));
+                default -> TaskPollResult.pending(progressOf(task));
+            };
         } catch (Exception e) {
             // Transient failure (network, malformed body): returning null makes
             // AsyncTaskService retry on the next tick.
@@ -334,103 +312,8 @@ public class MeshyModel3dProvider implements Model3dGenerationProvider {
         }
     }
 
-    private TaskPollResult pollSingleTask(Credentials creds, String path, String taskId) throws Exception {
-        ApiResponse resp = call(creds, "GET", path + "/" + taskId, null);
-        if (!resp.ok()) {
-            return pollHttpFailure(resp);
-        }
-        JsonNode task = resp.body();
-        return switch (task.path("status").asText("")) {
-            case "SUCCEEDED" -> success(task);
-            case "FAILED", "CANCELED" -> TaskPollResult.failed(describeTaskFailure(task));
-            case "IN_PROGRESS" -> TaskPollResult.running(progressOf(task));
-            default -> TaskPollResult.pending(progressOf(task));
-        };
-    }
-
-    /**
-     * Text to 3D spans two Meshy tasks. Progress is reported as 0-50 for the
-     * preview and 50-100 for the refine step so the bar does not jump back.
-     */
-    private TaskPollResult pollTextJob(Credentials creds, String previewId) throws Exception {
-        TextJob job = textJobs.get(previewId);
-
-        if (job != null && job.refineTaskId() != null) {
-            ApiResponse resp = call(creds, "GET", TEXT_PATH + "/" + job.refineTaskId(), null);
-            if (!resp.ok()) {
-                TaskPollResult failure = pollHttpFailure(resp);
-                if (failure != null) {
-                    textJobs.remove(previewId);
-                    return TaskPollResult.failed(withPreviewHint(failure.errorMessage(), previewId));
-                }
-                return null;
-            }
-            JsonNode task = resp.body();
-            switch (task.path("status").asText("")) {
-                case "SUCCEEDED":
-                    textJobs.remove(previewId);
-                    return success(task);
-                case "FAILED":
-                case "CANCELED":
-                    textJobs.remove(previewId);
-                    return TaskPollResult.failed(
-                            withPreviewHint(describeTaskFailure(task), previewId));
-                default:
-                    return TaskPollResult.running(50 + progressOf(task) / 2);
-            }
-        }
-
-        ApiResponse resp = call(creds, "GET", TEXT_PATH + "/" + previewId, null);
-        if (!resp.ok()) {
-            TaskPollResult failure = pollHttpFailure(resp);
-            if (failure != null) {
-                textJobs.remove(previewId);
-            }
-            return failure;
-        }
-        JsonNode task = resp.body();
-        boolean texture = job != null && job.texture();
-        switch (task.path("status").asText("")) {
-            case "SUCCEEDED":
-                // Untextured request, or a job this process no longer tracks:
-                // deliver the preview mesh rather than pay for a refine twice.
-                if (!texture) {
-                    textJobs.remove(previewId);
-                    return success(task);
-                }
-                return startRefine(creds, previewId, job);
-            case "FAILED":
-            case "CANCELED":
-                textJobs.remove(previewId);
-                return TaskPollResult.failed(describeTaskFailure(task));
-            case "IN_PROGRESS":
-                return TaskPollResult.running(scalePreview(task, texture));
-            default:
-                return TaskPollResult.pending(scalePreview(task, texture));
-        }
-    }
-
-    private TaskPollResult startRefine(Credentials creds, String previewId, TextJob job) throws Exception {
-        ApiResponse resp = call(creds, "POST", TEXT_PATH,
-                buildRefineBody(previewId, job.pbr()).toString());
-        if (!resp.ok()) {
-            textJobs.remove(previewId);
-            String error = describeHttpError(resp);
-            log.warn("[Meshy] Refine for preview {} failed: {}", previewId, error);
-            return TaskPollResult.failed(withPreviewHint(error, previewId));
-        }
-        String refineId = resp.body().path("result").asText(null);
-        if (!StringUtils.hasText(refineId)) {
-            textJobs.remove(previewId);
-            return TaskPollResult.failed(withPreviewHint("Meshy 未返回贴图任务 ID", previewId));
-        }
-        textJobs.put(previewId, job.withRefine(refineId));
-        log.info("[Meshy] Preview {} succeeded, refine task {} submitted", previewId, refineId);
-        return TaskPollResult.running(50);
-    }
-
     private TaskPollResult success(JsonNode task) {
-        String glb = task.path("model_urls").path("glb").asText(null);
+        String glb = task.path("output").path("model_urls").path("glb").asText(null);
         if (!StringUtils.hasText(glb)) {
             return TaskPollResult.failed("Meshy 任务完成但未返回 GLB 模型 URL");
         }
@@ -441,58 +324,79 @@ public class MeshyModel3dProvider implements Model3dGenerationProvider {
     }
 
     /**
-     * A poll that came back non-2xx. Credential, quota and not-found errors will
-     * not heal, so they end the task; anything else (429, 5xx) is retried.
+     * A poll that came back non-2xx. Only rate limits (429) and server errors
+     * (5xx) are retried; any other status will not heal, so it ends the task.
      */
-    private TaskPollResult pollHttpFailure(ApiResponse resp) {
+    private TaskPollResult pollHttpFailure(ApiResponse resp, String taskId) {
         int status = resp.status();
-        if (status == 401 || status == 402 || status == 403 || status == 404) {
-            return TaskPollResult.failed(describeHttpError(resp));
+        if (status == 429 || status >= 500) {
+            log.warn("[Meshy] Poll of task {} returned HTTP {}, will retry", taskId, status);
+            return null;
         }
-        log.warn("[Meshy] Poll returned HTTP {}, will retry", status);
-        return null;
+        return TaskPollResult.failed(describeHttpError(resp)
+                + "（查询 Meshy 任务 " + taskId + " 时出错，任务本身可能仍会完成并计费）");
     }
 
     private static int progressOf(JsonNode task) {
         return Math.max(0, Math.min(100, task.path("progress").asInt(0)));
     }
 
-    private static int scalePreview(JsonNode task, boolean textureFollows) {
-        int progress = progressOf(task);
-        return textureFollows ? progress / 2 : progress;
-    }
-
-    private static String describeTaskFailure(JsonNode task) {
+    /** A task that ended FAILED or CANCELED, with Meshy's reason and whether a retry helps. */
+    static String describeTaskFailure(JsonNode task) {
         String status = task.path("status").asText("FAILED");
-        String reason = task.path("task_error").path("message").asText("");
-        String base = "CANCELED".equals(status) ? "Meshy 任务已取消" : "Meshy 任务失败";
-        return StringUtils.hasText(reason) ? base + "：" + reason : base;
+        JsonNode error = task.path("task_error");
+        String reason = error.path("message").asText("");
+        String type = error.path("type").asText("");
+        StringBuilder message = new StringBuilder(
+                "CANCELED".equals(status) ? "Meshy 任务已取消" : "Meshy 任务失败");
+        if (StringUtils.hasText(type)) {
+            message.append(" (").append(type).append(")");
+        }
+        if (StringUtils.hasText(reason)) {
+            message.append("：").append(reason);
+        }
+        if ("timeout".equals(type) || "service_unavailable".equals(type) || "server_error".equals(type)) {
+            message.append("。这是 Meshy 侧的临时故障，可以直接重试");
+        } else if ("invalid_input".equals(type)) {
+            message.append("。请修改 prompt 或参考图后重试");
+        }
+        return message.toString();
     }
 
-    /**
-     * The preview is billed even when texturing fails. Keep its task id in the
-     * error so the mesh can still be fetched from the Meshy account.
-     */
-    private static String withPreviewHint(String message, String previewId) {
-        return message + "（白模已生成并已计费，可在 Meshy 账号中找到，preview 任务 ID：" + previewId + "）";
-    }
-
+    /** Map a non-2xx Meshy response to a message. Branches on the v2 error {@code code}. */
     private static String describeHttpError(ApiResponse resp) {
-        int status = resp.status();
-        String detail = resp.body().path("message").asText("");
-        String suffix = StringUtils.hasText(detail) ? "：" + detail : "";
-        return switch (status) {
-            case 401 -> "Meshy API Key 无效 (HTTP 401)" + suffix;
-            case 402 -> "Meshy 账号积分不足，或当前套餐不含 API 访问 (HTTP 402)" + suffix;
-            case 403 -> "Meshy 拒绝了请求 (HTTP 403)" + suffix;
-            case 429 -> "Meshy 请求过于频繁 (HTTP 429)，请稍后重试" + suffix;
-            default -> "Meshy 返回 HTTP " + status + suffix;
-        };
+        return describeHttpError(resp.status(), resp.code(), resp.body().path("message").asText(""));
     }
 
-    private void evictStaleTextJobs() {
-        long cutoff = System.currentTimeMillis() - TEXT_JOB_TTL_MS;
-        textJobs.values().removeIf(job -> job.createdAt() < cutoff);
+    static String describeHttpError(int status, String code, String detail) {
+        String tag = "HTTP " + status + (StringUtils.hasText(code) ? " " + code : "");
+        String suffix = StringUtils.hasText(detail) ? "：" + detail : "";
+        if (code.startsWith("moderation_blocked") && !"moderation_blocked_ip_filtering".equals(code)) {
+            return "Meshy 内容审核拦截了 prompt 或参考图 (" + tag + ")" + suffix + "，请修改输入后重试";
+        }
+        return switch (status) {
+            case 401 -> "Meshy API Key 无效 (" + tag + ")" + suffix;
+            case 402 -> switch (code) {
+                case "insufficient_credits" -> "Meshy 账号积分不足 (" + tag + ")" + suffix;
+                case "credit_limit_reached" -> "Meshy 成员、工作区或 API Key 的积分上限已到 (" + tag + ")" + suffix;
+                case "plan_upgrade_required" -> "Meshy 当前套餐不支持这个请求 (" + tag + ")" + suffix;
+                default -> "Meshy 账号积分不足、达到积分上限，或当前套餐不含 API 访问 (" + tag + ")" + suffix;
+            };
+            case 403 -> switch (code) {
+                case "ip_not_authorized" -> "请求来源 IP 不在这个 Meshy API Key 的白名单里 (" + tag + ")" + suffix;
+                case "moderation_blocked_ip_filtering" -> "Meshy 组织的 IP 过滤拦截了输入 (" + tag + ")" + suffix;
+                case "plan_upgrade_required" -> "Meshy 当前套餐不支持这个请求 (" + tag + ")" + suffix;
+                default -> "Meshy 拒绝了请求 (" + tag + ")" + suffix;
+            };
+            case 429 -> switch (code) {
+                case "pending_task_limit_reached" ->
+                        "Meshy 排队或运行中的任务太多 (" + tag + ")" + suffix + "，请等已有任务完成后再提交";
+                case "concurrent_task_limit_reached" ->
+                        "Meshy 无积分时可同时运行的任务数已满 (" + tag + ")" + suffix + "，请等任务完成或充值";
+                default -> "Meshy 请求过于频繁 (" + tag + ")" + suffix + "，请稍后重试";
+            };
+            default -> "Meshy 返回 " + tag + suffix;
+        };
     }
 
     private ApiResponse call(Credentials creds, String method, String path, String payload) throws Exception {

@@ -37,8 +37,8 @@ import static org.mockito.Mockito.when;
 
 /**
  * Drives {@link MeshyModel3dProvider} against a local stand-in for the Meshy
- * API: which endpoint and body each request shape produces, how the two-task
- * text flow is stitched together, and how failures are reported. No request
+ * API v2: which endpoint and body each request shape produces, how tasks are
+ * read on the Tasks route, and how failures are reported. No request
  * leaves the machine and no Meshy credits are spent.
  */
 @Tag("media-gen")
@@ -142,7 +142,7 @@ class MeshyModel3dProviderTest {
         Model3dSubmitResult result = bare.submit(
                 Model3dGenerationRequest.builder().prompt("a chair").build(), config);
         assertFalse(result.isAccepted());
-        assertNotNull(bare.checkStatus("text:abc", config).errorMessage());
+        assertNotNull(bare.checkStatus("abc", config).errorMessage());
     }
 
     @Test
@@ -164,170 +164,124 @@ class MeshyModel3dProviderTest {
         assertEquals("https://proxy.example", MeshyModel3dProvider.normalizeBaseUrl("https://proxy.example/openapi/"));
     }
 
+    private static String created(String id) {
+        return "{\"id\":\"" + id + "\",\"status\":\"PENDING\",\"progress\":0,\"output\":null}";
+    }
+
+    private static String succeeded(String glb) {
+        return "{\"status\":\"SUCCEEDED\",\"progress\":100,\"consumed_credits\":30,"
+                + "\"output\":{\"model_urls\":{\"glb\":\"" + glb + "\"}}}";
+    }
+
     @Test
-    @DisplayName("Text to 3D: preview, then refine with PBR, one task id, progress never moves back")
-    void textFlow_previewThenRefine() throws IOException {
-        stub("POST", "/openapi/v2/text-to-3d", 202, "{\"result\":\"prev-1\"}");
-        stub("POST", "/openapi/v2/text-to-3d", 202, "{\"result\":\"ref-1\"}");
-        stub("GET", "/openapi/v2/text-to-3d/prev-1", 200, "{\"status\":\"PENDING\",\"progress\":0}");
-        stub("GET", "/openapi/v2/text-to-3d/prev-1", 200, "{\"status\":\"IN_PROGRESS\",\"progress\":60}");
-        stub("GET", "/openapi/v2/text-to-3d/prev-1", 200,
-                "{\"status\":\"SUCCEEDED\",\"progress\":100,\"model_urls\":{\"glb\":\"https://cdn.example/preview.glb\"}}");
-        stub("GET", "/openapi/v2/text-to-3d/ref-1", 200, "{\"status\":\"IN_PROGRESS\",\"progress\":40}");
-        stub("GET", "/openapi/v2/text-to-3d/ref-1", 200,
-                "{\"status\":\"SUCCEEDED\",\"progress\":100,\"model_urls\":{\"glb\":\"https://cdn.example/refined.glb\"}}");
+    @DisplayName("Text to 3D: one textured v2 call, no preview/refine, read on the Tasks route")
+    void textFlow_oneCall() throws IOException {
+        stub("POST", "/openapi/v2/text-to-3d", 202,
+                "{\"id\":\"t-1\",\"result\":\"t-1\",\"status\":\"PENDING\",\"progress\":0}");
+        stub("GET", "/openapi/v2/tasks/t-1", 200, "{\"status\":\"PENDING\",\"progress\":0}");
+        stub("GET", "/openapi/v2/tasks/t-1", 200, "{\"status\":\"IN_PROGRESS\",\"progress\":60}");
+        stub("GET", "/openapi/v2/tasks/t-1", 200, succeeded("https://cdn.example/t.glb"));
 
         Model3dSubmitResult submitted = provider.submit(Model3dGenerationRequest.builder()
                 .prompt("  a wooden chair ").model("meshy-6-lite").enablePbr(true).build(), config);
 
         assertTrue(submitted.isAccepted(), submitted.getErrorMessage());
-        assertEquals("text:prev-1", submitted.getProviderTaskId());
+        assertEquals("t-1", submitted.getProviderTaskId());
         assertEquals("meshy", submitted.getProviderName());
-        Recorded preview = posts("/openapi/v2/text-to-3d").get(0);
-        assertEquals("Bearer " + API_KEY, preview.authorization());
-        assertEquals("preview", preview.body().path("mode").asText());
-        assertEquals("a wooden chair", preview.body().path("prompt").asText());
-        assertEquals("meshy-6-lite", preview.body().path("ai_model").asText());
-        assertEquals("glb", preview.body().path("target_formats").get(0).asText());
-
-        String id = submitted.getProviderTaskId();
-        TaskPollResult pending = provider.checkStatus(id, config);
-        assertEquals("pending", pending.state());
-        TaskPollResult previewRunning = provider.checkStatus(id, config);
-        assertEquals("running", previewRunning.state());
-        assertEquals(30, previewRunning.progress());
-
-        // Preview done: the refine task is created and the job keeps running.
-        TaskPollResult handoff = provider.checkStatus(id, config);
-        assertEquals("running", handoff.state());
-        assertEquals(50, handoff.progress());
         List<Recorded> creates = posts("/openapi/v2/text-to-3d");
-        assertEquals(2, creates.size());
-        assertEquals("refine", creates.get(1).body().path("mode").asText());
-        assertEquals("prev-1", creates.get(1).body().path("preview_task_id").asText());
-        assertTrue(creates.get(1).body().path("enable_pbr").asBoolean());
+        assertEquals(1, creates.size());
+        Recorded create = creates.get(0);
+        assertEquals("Bearer " + API_KEY, create.authorization());
+        JsonNode body = create.body();
+        assertFalse(body.has("mode"), "preview/refine is retired");
+        assertEquals("a wooden chair", body.path("prompt").asText());
+        assertEquals("meshy-6-lite", body.path("ai_model").asText());
+        assertTrue(body.path("should_texture").asBoolean());
+        assertEquals("meshy-7", body.path("texture_model").asText());
+        assertTrue(body.path("enable_pbr").asBoolean());
+        assertEquals("glb", body.path("target_formats").get(0).asText());
 
-        TaskPollResult refineRunning = provider.checkStatus(id, config);
-        assertEquals(70, refineRunning.progress());
-
-        TaskPollResult done = provider.checkStatus(id, config);
+        assertEquals("pending", provider.checkStatus("t-1", config).state());
+        TaskPollResult running = provider.checkStatus("t-1", config);
+        assertEquals("running", running.state());
+        assertEquals(60, running.progress());
+        TaskPollResult done = provider.checkStatus("t-1", config);
         assertTrue(done.succeeded());
-        assertEquals("https://cdn.example/refined.glb", resultJson(done).path("modelUrl").asText());
+        assertEquals("https://cdn.example/t.glb", resultJson(done).path("modelUrl").asText());
         assertEquals("glb", resultJson(done).path("format").asText());
-        assertEquals(2, posts("/openapi/v2/text-to-3d").size(), "refine must be submitted exactly once");
+        assertEquals(1, posts("/openapi/v2/text-to-3d").size(), "one create per generation");
     }
 
     @Test
-    @DisplayName("Text to 3D with enableTexture=false: preview mesh is the result, no refine is billed")
-    void textFlow_untextured() throws IOException {
-        stub("POST", "/openapi/v2/text-to-3d", 202, "{\"result\":\"prev-2\"}");
-        stub("GET", "/openapi/v2/text-to-3d/prev-2", 200,
-                "{\"status\":\"SUCCEEDED\",\"progress\":100,\"model_urls\":{\"glb\":\"https://cdn.example/white.glb\"}}");
+    @DisplayName("Text to 3D with enableTexture=false: should_texture=false, no texture_model or enable_pbr")
+    void textFlow_untextured() {
+        stub("POST", "/openapi/v2/text-to-3d", 202, created("t-2"));
 
         Model3dSubmitResult submitted = provider.submit(Model3dGenerationRequest.builder()
-                .prompt("a gear").enableTexture(false).build(), config);
-        TaskPollResult done = provider.checkStatus(submitted.getProviderTaskId(), config);
+                .prompt("a gear").enableTexture(false).enablePbr(true).build(), config);
 
-        assertTrue(done.succeeded());
-        assertEquals("https://cdn.example/white.glb", resultJson(done).path("modelUrl").asText());
-        assertEquals(1, posts("/openapi/v2/text-to-3d").size());
-        assertEquals("meshy-7.1", posts("/openapi/v2/text-to-3d").get(0).body().path("ai_model").asText());
+        assertEquals("t-2", submitted.getProviderTaskId());
+        JsonNode body = posts("/openapi/v2/text-to-3d").get(0).body();
+        assertFalse(body.path("should_texture").asBoolean());
+        assertFalse(body.has("texture_model"));
+        assertFalse(body.has("enable_pbr"));
+        assertEquals("meshy-7.1", body.path("ai_model").asText());
     }
 
     @Test
-    @DisplayName("Text to 3D for a job this process does not track: deliver the preview, never re-submit a refine")
-    void textFlow_untrackedPreview() throws IOException {
-        stub("GET", "/openapi/v2/text-to-3d/prev-old", 200,
-                "{\"status\":\"SUCCEEDED\",\"model_urls\":{\"glb\":\"https://cdn.example/old.glb\"}}");
-
-        TaskPollResult done = provider.checkStatus("text:prev-old", config);
-
-        assertTrue(done.succeeded());
-        assertEquals("https://cdn.example/old.glb", resultJson(done).path("modelUrl").asText());
-        assertTrue(posts("/openapi/v2/text-to-3d").isEmpty());
-    }
-
-    @Test
-    @DisplayName("Refine rejected after a paid preview: the error keeps the preview task id")
-    void textFlow_refineRejected() {
-        stub("POST", "/openapi/v2/text-to-3d", 202, "{\"result\":\"prev-3\"}");
-        stub("POST", "/openapi/v2/text-to-3d", 402, "{\"message\":\"Insufficient funds\"}");
-        stub("GET", "/openapi/v2/text-to-3d/prev-3", 200,
-                "{\"status\":\"SUCCEEDED\",\"model_urls\":{\"glb\":\"https://cdn.example/p.glb\"}}");
+    @DisplayName("Text to 3D: a create response with only the legacy `result` id is still accepted")
+    void textFlow_legacyResultId() {
+        stub("POST", "/openapi/v2/text-to-3d", 202, "{\"result\":\"t-3\"}");
 
         Model3dSubmitResult submitted = provider.submit(
                 Model3dGenerationRequest.builder().prompt("a lamp").build(), config);
-        TaskPollResult failed = provider.checkStatus(submitted.getProviderTaskId(), config);
 
-        assertEquals("failed", failed.state());
-        assertTrue(failed.errorMessage().contains("402"), failed.errorMessage());
-        assertTrue(failed.errorMessage().contains("Insufficient funds"), failed.errorMessage());
-        assertTrue(failed.errorMessage().contains("prev-3"), failed.errorMessage());
+        assertEquals("t-3", submitted.getProviderTaskId());
     }
 
     @Test
-    @DisplayName("Refine task fails: the error carries Meshy's reason and the preview task id")
-    void textFlow_refineFails() {
-        stub("POST", "/openapi/v2/text-to-3d", 202, "{\"result\":\"prev-4\"}");
-        stub("POST", "/openapi/v2/text-to-3d", 202, "{\"result\":\"ref-4\"}");
-        stub("GET", "/openapi/v2/text-to-3d/prev-4", 200,
-                "{\"status\":\"SUCCEEDED\",\"model_urls\":{\"glb\":\"https://cdn.example/p.glb\"}}");
-        stub("GET", "/openapi/v2/text-to-3d/ref-4", 200,
-                "{\"status\":\"FAILED\",\"task_error\":{\"message\":\"texture worker crashed\"}}");
-
-        Model3dSubmitResult submitted = provider.submit(
-                Model3dGenerationRequest.builder().prompt("a lamp").build(), config);
-        assertEquals("running", provider.checkStatus(submitted.getProviderTaskId(), config).state());
-        TaskPollResult failed = provider.checkStatus(submitted.getProviderTaskId(), config);
-
-        assertEquals("failed", failed.state());
-        assertTrue(failed.errorMessage().contains("texture worker crashed"), failed.errorMessage());
-        assertTrue(failed.errorMessage().contains("prev-4"), failed.errorMessage());
-    }
-
-    @Test
-    @DisplayName("Image to 3D: one textured task on /openapi/v1/image-to-3d")
+    @DisplayName("Image to 3D: one textured task on /openapi/v2/image-to-3d")
     void imageFlow() throws IOException {
-        stub("POST", "/openapi/v1/image-to-3d", 202, "{\"result\":\"img-1\"}");
-        stub("GET", "/openapi/v1/image-to-3d/img-1", 200, "{\"status\":\"IN_PROGRESS\",\"progress\":42}");
-        stub("GET", "/openapi/v1/image-to-3d/img-1", 200,
-                "{\"status\":\"SUCCEEDED\",\"model_urls\":{\"glb\":\"https://cdn.example/img.glb\"}}");
+        stub("POST", "/openapi/v2/image-to-3d", 202, created("img-1"));
+        stub("GET", "/openapi/v2/tasks/img-1", 200, "{\"status\":\"IN_PROGRESS\",\"progress\":42}");
+        stub("GET", "/openapi/v2/tasks/img-1", 200, succeeded("https://cdn.example/img.glb"));
 
         Model3dSubmitResult submitted = provider.submit(Model3dGenerationRequest.builder()
                 .prompt("ignored when an image is given")
                 .imageUrl("https://example.com/cat.png").enablePbr(true).build(), config);
 
-        assertEquals("image:img-1", submitted.getProviderTaskId());
-        JsonNode body = posts("/openapi/v1/image-to-3d").get(0).body();
+        assertEquals("img-1", submitted.getProviderTaskId());
+        JsonNode body = posts("/openapi/v2/image-to-3d").get(0).body();
         assertEquals("https://example.com/cat.png", body.path("image_url").asText());
         assertTrue(body.path("should_texture").asBoolean());
+        assertEquals("meshy-7", body.path("texture_model").asText());
         assertTrue(body.path("enable_pbr").asBoolean());
         assertFalse(body.has("prompt"));
-        assertEquals(42, provider.checkStatus("image:img-1", config).progress());
-        TaskPollResult done = provider.checkStatus("image:img-1", config);
+        assertEquals(42, provider.checkStatus("img-1", config).progress());
+        TaskPollResult done = provider.checkStatus("img-1", config);
         assertEquals("https://cdn.example/img.glb", resultJson(done).path("modelUrl").asText());
     }
 
     @Test
-    @DisplayName("Image to 3D with enableTexture=false: enable_pbr is forced off")
+    @DisplayName("Image to 3D with enableTexture=false: no texture_model, no enable_pbr")
     void imageFlow_untexturedDropsPbr() {
-        stub("POST", "/openapi/v1/image-to-3d", 202, "{\"result\":\"img-2\"}");
+        stub("POST", "/openapi/v2/image-to-3d", 202, created("img-2"));
 
         provider.submit(Model3dGenerationRequest.builder()
                 .imageUrl("https://example.com/cat.png")
                 .enableTexture(false).enablePbr(true).build(), config);
 
-        JsonNode body = posts("/openapi/v1/image-to-3d").get(0).body();
+        JsonNode body = posts("/openapi/v2/image-to-3d").get(0).body();
         assertFalse(body.path("should_texture").asBoolean());
-        assertFalse(body.path("enable_pbr").asBoolean());
+        assertFalse(body.has("texture_model"));
+        assertFalse(body.has("enable_pbr"));
     }
 
     @Test
-    @DisplayName("Multi-view: primary image first, duplicates dropped, capped at four, multi-image endpoint")
+    @DisplayName("Multi-view: primary image first, duplicates dropped, capped at four, v2 multi-image endpoint")
     void multiViewFlow() throws IOException {
-        stub("POST", "/openapi/v1/multi-image-to-3d", 202, "{\"result\":\"multi-1\"}");
-        stub("GET", "/openapi/v1/multi-image-to-3d/multi-1", 200,
-                "{\"status\":\"SUCCEEDED\",\"model_urls\":{\"glb\":\"https://cdn.example/multi.glb\"}}");
+        stub("POST", "/openapi/v2/multi-image-to-3d", 202, created("multi-1"));
+        stub("GET", "/openapi/v2/tasks/multi-1", 200, succeeded("https://cdn.example/multi.glb"));
 
         Model3dSubmitResult submitted = provider.submit(Model3dGenerationRequest.builder()
                 .imageUrl("https://example.com/front.png")
@@ -336,13 +290,15 @@ class MeshyModel3dProviderTest {
                         "https://example.com/top.png"))
                 .build(), config);
 
-        assertEquals("multi:multi-1", submitted.getProviderTaskId());
-        JsonNode urls = posts("/openapi/v1/multi-image-to-3d").get(0).body().path("image_urls");
+        assertEquals("multi-1", submitted.getProviderTaskId());
+        JsonNode body = posts("/openapi/v2/multi-image-to-3d").get(0).body();
+        JsonNode urls = body.path("image_urls");
         assertEquals(4, urls.size());
         assertEquals("https://example.com/front.png", urls.get(0).asText());
         assertEquals("https://example.com/back.png", urls.get(1).asText());
         assertEquals("https://example.com/right.png", urls.get(3).asText());
-        TaskPollResult done = provider.checkStatus("multi:multi-1", config);
+        assertEquals("meshy-7", body.path("texture_model").asText());
+        TaskPollResult done = provider.checkStatus("multi-1", config);
         assertEquals("https://cdn.example/multi.glb", resultJson(done).path("modelUrl").asText());
     }
 
@@ -369,15 +325,17 @@ class MeshyModel3dProviderTest {
     }
 
     @Test
-    @DisplayName("Submit: HTTP 401 and a response without a task id are reported as failures")
+    @DisplayName("Submit: a v2 error reports its code and Meshy's message; a response without a task id fails")
     void submit_httpErrors() {
-        stub("POST", "/openapi/v2/text-to-3d", 401, "{\"message\":\"Invalid API key\"}");
+        stub("POST", "/openapi/v2/text-to-3d", 401,
+                "{\"type\":\"authentication_error\",\"code\":\"api_key_invalid\",\"message\":\"Invalid API key\",\"doc_url\":null}");
         stub("POST", "/openapi/v2/text-to-3d", 202, "{}");
 
         Model3dSubmitResult unauthorized = provider.submit(
                 Model3dGenerationRequest.builder().prompt("a chair").build(), config);
         assertFalse(unauthorized.isAccepted());
         assertTrue(unauthorized.getErrorMessage().contains("401"));
+        assertTrue(unauthorized.getErrorMessage().contains("api_key_invalid"));
         assertTrue(unauthorized.getErrorMessage().contains("Invalid API key"));
 
         assertFalse(provider.submit(
@@ -385,39 +343,77 @@ class MeshyModel3dProviderTest {
     }
 
     @Test
-    @DisplayName("Poll: task FAILED ends the job with Meshy's reason; CANCELED is terminal too")
-    void poll_taskFailure() {
-        stub("GET", "/openapi/v1/image-to-3d/img-f", 200,
-                "{\"status\":\"FAILED\",\"task_error\":{\"message\":\"image has no object\"}}");
-        stub("GET", "/openapi/v1/image-to-3d/img-c", 200, "{\"status\":\"CANCELED\",\"task_error\":null}");
+    @DisplayName("Errors branch on the v2 code: 429 queue vs rate, 403 moderation only for moderation_blocked*")
+    void httpErrorsBranchOnCode() {
+        String queued = MeshyModel3dProvider.describeHttpError(429, "pending_task_limit_reached", "Too many");
+        assertTrue(queued.contains("等已有任务完成"), queued);
+        assertFalse(queued.contains("稍后重试"), queued);
+        assertTrue(MeshyModel3dProvider.describeHttpError(429, "rate_limit_exceeded", "x").contains("稍后重试"));
 
-        TaskPollResult failed = provider.checkStatus("image:img-f", config);
+        String moderated = MeshyModel3dProvider.describeHttpError(403, "moderation_blocked_nsfw", "blocked");
+        assertTrue(moderated.contains("内容审核"), moderated);
+        String ip = MeshyModel3dProvider.describeHttpError(403, "ip_not_authorized", "1.2.3.4 not allowed");
+        assertTrue(ip.contains("白名单"), ip);
+        assertTrue(ip.contains("1.2.3.4 not allowed"), ip);
+        assertFalse(ip.contains("内容审核"), ip);
+        assertFalse(MeshyModel3dProvider.describeHttpError(403, "access_denied", "x").contains("内容审核"));
+        // Moderation can also come back as 400.
+        assertTrue(MeshyModel3dProvider.describeHttpError(400, "moderation_blocked", "x").contains("内容审核"));
+
+        assertTrue(MeshyModel3dProvider.describeHttpError(402, "insufficient_credits", "x").contains("积分不足"));
+        assertTrue(MeshyModel3dProvider.describeHttpError(402, "credit_limit_reached", "x").contains("积分上限"));
+    }
+
+    @Test
+    @DisplayName("Poll: FAILED carries task_error type and message, and says when a retry helps; CANCELED is terminal")
+    void poll_taskFailure() {
+        stub("GET", "/openapi/v2/tasks/img-f", 200,
+                "{\"status\":\"FAILED\",\"task_error\":{\"type\":\"invalid_input\",\"code\":null,\"message\":\"image has no object\"}}");
+        stub("GET", "/openapi/v2/tasks/img-s", 200,
+                "{\"status\":\"FAILED\",\"task_error\":{\"type\":\"service_unavailable\",\"code\":null,\"message\":\"busy\"}}");
+        stub("GET", "/openapi/v2/tasks/img-c", 200, "{\"status\":\"CANCELED\",\"task_error\":null}");
+
+        TaskPollResult failed = provider.checkStatus("img-f", config);
         assertEquals("failed", failed.state());
         assertTrue(failed.errorMessage().contains("image has no object"));
-        assertEquals("failed", provider.checkStatus("image:img-c", config).state());
+        assertTrue(failed.errorMessage().contains("修改 prompt 或参考图"));
+        assertTrue(provider.checkStatus("img-s", config).errorMessage().contains("可以直接重试"));
+        assertEquals("failed", provider.checkStatus("img-c", config).state());
     }
 
     @Test
-    @DisplayName("Poll: 429 / 5xx / garbage are retried (null); 401 / 404 end the job")
+    @DisplayName("Poll: only 429 / 5xx / unparseable bodies are retried (null); 400 / 401 / 404 end the job at once")
     void poll_httpFailures() {
-        stub("GET", "/openapi/v1/image-to-3d/busy", 429, "{\"message\":\"slow down\"}");
-        stub("GET", "/openapi/v1/image-to-3d/down", 503, "<html>bad gateway</html>");
-        stub("GET", "/openapi/v1/image-to-3d/garbage", 200, "not json");
-        stub("GET", "/openapi/v1/image-to-3d/denied", 401, "{\"message\":\"Invalid API key\"}");
+        stub("GET", "/openapi/v2/tasks/busy", 429,
+                "{\"type\":\"rate_limited\",\"code\":\"rate_limit_exceeded\",\"message\":\"slow down\"}");
+        stub("GET", "/openapi/v2/tasks/down", 503, "<html>bad gateway</html>");
+        stub("GET", "/openapi/v2/tasks/garbage", 200, "not json");
+        stub("GET", "/openapi/v2/tasks/denied", 401,
+                "{\"type\":\"authentication_error\",\"code\":\"api_key_invalid\",\"message\":\"Invalid API key\"}");
+        stub("GET", "/openapi/v2/tasks/bad-id", 400,
+                "{\"type\":\"invalid_input\",\"code\":\"request_invalid\",\"message\":\"Invalid ID\"}");
 
-        assertNull(provider.checkStatus("image:busy", config));
-        assertNull(provider.checkStatus("image:down", config));
-        assertNull(provider.checkStatus("image:garbage", config));
-        assertEquals("failed", provider.checkStatus("image:denied", config).state());
-        assertEquals("failed", provider.checkStatus("image:unknown", config).state());
+        assertNull(provider.checkStatus("busy", config));
+        assertNull(provider.checkStatus("down", config));
+        assertNull(provider.checkStatus("garbage", config));
+        assertEquals("failed", provider.checkStatus("denied", config).state());
+        TaskPollResult badId = provider.checkStatus("bad-id", config);
+        assertEquals("failed", badId.state());
+        assertTrue(badId.errorMessage().contains("request_invalid"), badId.errorMessage());
+        assertTrue(badId.errorMessage().contains("bad-id"), badId.errorMessage());
+        assertEquals("failed", provider.checkStatus("unknown", config).state());
     }
 
     @Test
-    @DisplayName("Poll: SUCCEEDED without a GLB url is a failure, not an empty success")
+    @DisplayName("Poll: SUCCEEDED without output.model_urls.glb is a failure, not an empty success")
     void poll_successWithoutGlb() {
-        stub("GET", "/openapi/v1/image-to-3d/img-n", 200,
-                "{\"status\":\"SUCCEEDED\",\"model_urls\":{\"fbx\":\"https://cdn.example/a.fbx\"}}");
+        stub("GET", "/openapi/v2/tasks/img-n", 200,
+                "{\"status\":\"SUCCEEDED\",\"output\":{\"model_urls\":{\"fbx\":\"https://cdn.example/a.fbx\"}}}");
+        // A v1-shaped body (model_urls at the top level) is not read either.
+        stub("GET", "/openapi/v2/tasks/img-v1", 200,
+                "{\"status\":\"SUCCEEDED\",\"model_urls\":{\"glb\":\"https://cdn.example/a.glb\"}}");
 
-        assertEquals("failed", provider.checkStatus("image:img-n", config).state());
+        assertEquals("failed", provider.checkStatus("img-n", config).state());
+        assertEquals("failed", provider.checkStatus("img-v1", config).state());
     }
 }

@@ -110,10 +110,10 @@
 
 | 维度 | 说明 |
 |---|---|
-| **接口地址** | `https://api.meshy.ai`（见 [Meshy API 文档](https://docs.meshy.ai/en/api)）|
+| **接口地址** | `https://api.meshy.ai`（Meshy API v2，见 [Meshy API 文档](https://docs.meshy.ai/api/v2)）|
 | **可用模型** | `meshy-7.1`（默认）/ `meshy-6` / `meshy-6-lite`（最快、最省积分）|
 | **支持模式** | 文生 3D、图生 3D、多视角（同一物体的 2–4 张图）|
-| **输出** | `.glb`，可选 PBR 材质，可选不带贴图的白模 |
+| **输出** | `.glb`，用 Meshy 7 贴图（`texture_model: meshy-7`），可选 PBR 材质，可选不带贴图的白模 |
 | **鉴权方式** | Bearer API Key（`msy_...`）|
 
 配置步骤：
@@ -126,17 +126,19 @@
 
 | 请求 | Meshy 调用 |
 |---|---|
-| 只有 `prompt` | `POST /openapi/v2/text-to-3d`，先 `mode=preview` 生成网格，再 `mode=refine` 贴图。两步都在同一个 MateClaw 任务里完成，进度 0–50% 是网格，50–100% 是贴图。|
-| 只有 `prompt` 且 `enableTexture=false` | 只做 preview，返回不带贴图的网格，不产生 refine 的费用。|
-| `imageUrl` | `POST /openapi/v1/image-to-3d`，一个任务。|
-| 多张参考图 | `POST /openapi/v1/multi-image-to-3d`，一个任务，第一张图作为正面视图。|
+| 只有 `prompt` | `POST /openapi/v2/text-to-3d`，带 `should_texture: true` 和 `texture_model: meshy-7`，网格和贴图在一个任务里完成。|
+| 只有 `prompt` 且 `enableTexture=false` | 同一个接口，`should_texture: false`，返回不带贴图的网格，不产生贴图费用。|
+| `imageUrl` | `POST /openapi/v2/image-to-3d`，一个任务。|
+| 多张参考图 | `POST /openapi/v2/multi-image-to-3d`，一个任务，第一张图作为正面视图。|
+
+之后所有任务都通过 `GET /openapi/v2/tasks/{id}` 查询，GLB 取自 `output.model_urls.glb`。Meshy 保留文件 3 天。
 
 说明：
 
 - prompt 最长 800 个字符，超长会在消耗积分之前被拒绝。
 - 传入 Meshy 没有的模型名（例如 `HY-3D-3.1`）时回退到 `meshy-7.1`。
-- 如果网格已成功、贴图阶段失败，错误信息里会带上 Meshy 的 preview 任务 ID，已经计费的网格仍可在 Meshy 账号里下载。
-- `HTTP 402` 表示账号积分不足，或当前套餐不含 API 访问。
+- 错误信息会带上 Meshy 返回的错误 `code` 和说明。`HTTP 402` 表示积分不足、达到积分上限，或当前套餐不含 API 访问。`HTTP 429` 且 code 为 `pending_task_limit_reached` 表示 Meshy 排队或运行中的任务太多，要等已有任务完成。
+- 任务失败且类型是 `timeout`、`service_unavailable` 或 `server_error` 时，是 Meshy 侧的临时故障，可以直接重试。
 
 ---
 
