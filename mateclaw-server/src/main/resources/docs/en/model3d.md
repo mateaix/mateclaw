@@ -8,7 +8,7 @@ Text-to-3D and image-to-3D in one tool call. Configure the credentials once and 
 
 | Aspect | Detail |
 |---|---|
-| **Current provider** | Tencent Hunyuan 3D (`ai3d.tencentcloudapi.com`, region `ap-guangzhou`) |
+| **Providers** | Tencent Hunyuan 3D (`ai3d.tencentcloudapi.com`, region `ap-guangzhou`), described below, and [Meshy](#using-meshy-as-the-provider) (`api.meshy.ai`) |
 | **Available models** | `HY-3D-3.1` / `HY-3D-3.0` / `HY-3D-Express` |
 | **Output format** | `.glb` (binary GLTF, single file with embedded textures, rendered inline by `<model-viewer>`) |
 | **Latency** | 1–3 minutes (Pro slower, Rapid faster) |
@@ -71,7 +71,7 @@ Go to **Settings → 3D Generation**:
 
 - **Enable 3D model generation**: on
 - **Preferred 3D provider**: pick `Tencent Hunyuan 3D`
-- **Provider fallback**: leave on (only one provider exists today, but the toggle is forward-looking)
+- **Provider fallback**: leave on (if Meshy is configured as well, it is tried when Hunyuan 3D rejects a submission)
 
 Click **Save System Settings**.
 
@@ -104,13 +104,51 @@ Expected flow:
 
 ---
 
+## Using Meshy as the provider
+
+[Meshy](https://www.meshy.ai) is a second provider behind the same `model3d_generate` tool. It authenticates with a single API key, so it needs none of the Tencent Cloud setup above.
+
+| Aspect | Detail |
+|---|---|
+| **Endpoint** | `https://api.meshy.ai` (Meshy API v2, see the [Meshy API docs](https://docs.meshy.ai/api/v2)) |
+| **Models** | `meshy-7.1` (default) / `meshy-6` / `meshy-6-lite` (fastest, fewest credits) |
+| **Modes** | Text-to-3D, image-to-3D, multi-view (2–4 images of the same object) |
+| **Output** | `.glb` textured with Meshy 7 (`texture_model: meshy-7`), optional PBR materials, optional untextured white model |
+| **Auth scheme** | Bearer API key (`msy_...`) |
+
+Setup:
+
+1. Create an API key at **[meshy.ai → API keys](https://www.meshy.ai/settings/api)**. Generation consumes Meshy credits from that account.
+2. In **Models & Credentials**, open the **Meshy** card (registered by the V209 migration) and paste the key into **API Key**. Leave **Base URL** at `https://api.meshy.ai`.
+3. In **Settings → 3D Generation**, enable 3D generation and set **Preferred 3D provider** to `Meshy`. With `Auto Select`, Hunyuan 3D is tried first when both providers are configured; with **Provider fallback** on, the other one is tried if the preferred provider rejects the submission.
+
+How a request maps onto Meshy:
+
+| Request | Meshy call |
+|---|---|
+| `prompt` only | `POST /openapi/v2/text-to-3d` with `should_texture: true` and `texture_model: meshy-7`: mesh and textures in one task. |
+| `prompt` only, `enableTexture=false` | Same call with `should_texture: false`: the untextured mesh, and no texture is billed. |
+| `imageUrl` | `POST /openapi/v2/image-to-3d`, one task. |
+| several reference images | `POST /openapi/v2/multi-image-to-3d`, one task, first image is the front view. |
+
+Every task is then read on `GET /openapi/v2/tasks/{id}`; the GLB comes from `output.model_urls.glb`. Meshy keeps the files for 3 days.
+
+Notes:
+
+- Prompts are limited to 800 characters; longer prompts are rejected before any credits are spent.
+- A model id Meshy does not serve (for example `HY-3D-3.1`) falls back to `meshy-7.1`.
+- Errors show Meshy's error `code` and message. `HTTP 402` means the account is out of credits, reached a credit limit, or its plan has no API access. `HTTP 429` with `pending_task_limit_reached` means too many Meshy tasks are queued or running: wait for one to finish.
+- A failed task whose type is `timeout`, `service_unavailable` or `server_error` is a temporary Meshy-side failure and can be retried as is.
+
+---
+
 ## Tool parameters (`model3d_generate`)
 
 | Param | Type | Required | Description |
 |---|---|---|---|
-| `prompt` | String | Yes\* | Text description, up to 1024 UTF-8 chars |
+| `prompt` | String | Yes\* | Text description, up to 1024 UTF-8 chars (800 on Meshy) |
 | `imageUrl` | String | Yes\* | Reference image URL (image-to-3D mode) |
-| `model` | String | No | `HY-3D-3.1` (default) / `HY-3D-3.0` / `HY-3D-Express` |
+| `model` | String | No | Hunyuan 3D: `HY-3D-3.1` (default) / `HY-3D-3.0` / `HY-3D-Express`. Meshy: `meshy-7.1` (default) / `meshy-6` / `meshy-6-lite` |
 | `enableTexture` | Boolean | No | `true` (default) / `false` (white-model, Pro only) |
 | `enablePbr` | Boolean | No | `true` enables PBR materials (richer rendering, Pro only, default `false`) |
 

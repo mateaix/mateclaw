@@ -8,7 +8,7 @@
 
 | 维度 | 说明 |
 |---|---|
-| **当前 Provider** | 腾讯混元 3D（`ai3d.tencentcloudapi.com`，区域 `ap-guangzhou`）|
+| **Provider** | 腾讯混元 3D（`ai3d.tencentcloudapi.com`，区域 `ap-guangzhou`，下文以它为例）与 [Meshy](#使用-meshy-作为-provider)（`api.meshy.ai`）|
 | **可用模型** | `HY-3D-3.1` / `HY-3D-3.0` / `HY-3D-Express` |
 | **输出格式** | `.glb`（GLTF 二进制，单文件含贴图，前端 `<model-viewer>` 直接渲染）|
 | **生成耗时** | 1-3 分钟（Pro 慢 / Rapid 快）|
@@ -71,7 +71,7 @@
 
 - **启用 3D 模型生成**：开启
 - **首选 3D 提供商**：选 `腾讯混元 3D`
-- **提供商回退**：默认开启即可（目前只有一个 provider，回退暂时无意义，但保留以便未来扩展）
+- **提供商回退**：默认开启即可（如果同时配置了 Meshy，混元 3D 拒绝提交时会改用 Meshy）
 
 点 **「保存系统设置」**。
 
@@ -104,13 +104,51 @@
 
 ---
 
+## 使用 Meshy 作为 Provider
+
+[Meshy](https://www.meshy.ai) 是同一个 `model3d_generate` 工具背后的第二个 Provider。它只用一个 API Key 鉴权，不需要上面腾讯云的那几步。
+
+| 维度 | 说明 |
+|---|---|
+| **接口地址** | `https://api.meshy.ai`（Meshy API v2，见 [Meshy API 文档](https://docs.meshy.ai/api/v2)）|
+| **可用模型** | `meshy-7.1`（默认）/ `meshy-6` / `meshy-6-lite`（最快、最省积分）|
+| **支持模式** | 文生 3D、图生 3D、多视角（同一物体的 2–4 张图）|
+| **输出** | `.glb`，用 Meshy 7 贴图（`texture_model: meshy-7`），可选 PBR 材质，可选不带贴图的白模 |
+| **鉴权方式** | Bearer API Key（`msy_...`）|
+
+配置步骤：
+
+1. 在 **[meshy.ai → API keys](https://www.meshy.ai/settings/api)** 创建 API Key。生成会消耗该账号的 Meshy 积分。
+2. 进入 **「模型与凭据」**，打开 **「Meshy」** 卡片（V209 迁移自动注册），把 Key 填到 **API Key**。**Base URL** 保持默认 `https://api.meshy.ai`。
+3. 进入 **「设置 → 3D 生成」**，开启 3D 生成，**首选 3D 提供商** 选 `Meshy`。选「自动选择」且两个 Provider 都已配置时会先用混元 3D；开启 **提供商回退** 后，首选 Provider 拒绝提交时会改用另一个。
+
+请求与 Meshy 接口的对应关系：
+
+| 请求 | Meshy 调用 |
+|---|---|
+| 只有 `prompt` | `POST /openapi/v2/text-to-3d`，带 `should_texture: true` 和 `texture_model: meshy-7`，网格和贴图在一个任务里完成。|
+| 只有 `prompt` 且 `enableTexture=false` | 同一个接口，`should_texture: false`，返回不带贴图的网格，不产生贴图费用。|
+| `imageUrl` | `POST /openapi/v2/image-to-3d`，一个任务。|
+| 多张参考图 | `POST /openapi/v2/multi-image-to-3d`，一个任务，第一张图作为正面视图。|
+
+之后所有任务都通过 `GET /openapi/v2/tasks/{id}` 查询，GLB 取自 `output.model_urls.glb`。Meshy 保留文件 3 天。
+
+说明：
+
+- prompt 最长 800 个字符，超长会在消耗积分之前被拒绝。
+- 传入 Meshy 没有的模型名（例如 `HY-3D-3.1`）时回退到 `meshy-7.1`。
+- 错误信息会带上 Meshy 返回的错误 `code` 和说明。`HTTP 402` 表示积分不足、达到积分上限，或当前套餐不含 API 访问。`HTTP 429` 且 code 为 `pending_task_limit_reached` 表示 Meshy 排队或运行中的任务太多，要等已有任务完成。
+- 任务失败且类型是 `timeout`、`service_unavailable` 或 `server_error` 时，是 Meshy 侧的临时故障，可以直接重试。
+
+---
+
 ## 工具参数（`model3d_generate`）
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `prompt` | String | 是\* | 文本描述，最多 1024 字符 |
+| `prompt` | String | 是\* | 文本描述，最多 1024 字符（Meshy 为 800）|
 | `imageUrl` | String | 是\* | 参考图片 URL（图生 3D 模式）|
-| `model` | String | 否 | `HY-3D-3.1` (默认) / `HY-3D-3.0` / `HY-3D-Express` |
+| `model` | String | 否 | 混元 3D：`HY-3D-3.1` (默认) / `HY-3D-3.0` / `HY-3D-Express`；Meshy：`meshy-7.1` (默认) / `meshy-6` / `meshy-6-lite` |
 | `enableTexture` | Boolean | 否 | `true`（默认）/ `false`（白模，仅 Pro 支持）|
 | `enablePbr` | Boolean | 否 | `true` 启用 PBR 材质（更逼真，仅 Pro 支持，默认 `false`）|
 
