@@ -70,7 +70,7 @@ public class Model3dGenerationService {
         Model3dGenerationProvider primary = providerRegistry.resolve(config, request.getMode());
         if (primary == null) {
             return Model3dGenerationResult.failure(
-                    "没有可用的 3D 生成 Provider，请在系统设置中配置（当前支持腾讯混元 3D）");
+                    "没有可用的 3D 生成 Provider，请在系统设置中配置（当前支持腾讯混元 3D、Meshy）");
         }
 
         return submitWithFallback(request, config, primary, conversationId, createdBy);

@@ -161,7 +161,7 @@ public class SystemSettingsDTO {
 
     // ===== 3D 模型生成配置 =====
     private Boolean model3dEnabled;
-    /** 首选 3D provider: auto / hunyuan-3d */
+    /** 首选 3D provider: auto / hunyuan-3d / meshy */
     private String model3dProvider;
     private Boolean model3dFallbackEnabled;
 

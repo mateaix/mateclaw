@@ -14,7 +14,7 @@ public class Model3dSubmitResult {
     /** Provider-issued task id (used to poll status later). */
     private String providerTaskId;
 
-    /** Provider id ({@code hunyuan-3d}, future expansions). */
+    /** Provider id ({@code hunyuan-3d}, {@code meshy}). */
     private String providerName;
 
     /** Whether the provider accepted the submission. */
