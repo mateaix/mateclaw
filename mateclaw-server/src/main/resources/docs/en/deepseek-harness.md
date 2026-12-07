@@ -37,6 +37,22 @@ Durable operation records expose environment checks, dependency resolution, depe
 
 The new admin route is `POST /api/v1/admin/dsh/diagnostics` with `{targetVersion}`. It returns the selected version, check time, `ready`, and individual checks. The installer repeats prerequisites before preparing the candidate.
 
+## Upgrade window and catalog refresh (phase three)
+
+After installation, an independent candidate home is checked before new runtime turns are blocked. This precheck includes a model call while the old runtime remains available. A matching configuration revision is required before admission is closed. Full home and patch snapshots remain inside the protected window, and every copied home still receives SDK and model checks. Check concurrency defaults to 2 and can be set to 1–4; 1 restores serial checking. This reduces serial validation work for multiple homes, rather than promising zero downtime or a fixed speedup.
+
+On failure, no new checks are dispatched, but all started checks and process cleanup must finish. Unconfirmed cleanup retains `CLEANUP_PENDING` and the gate; status polling drives background retries. Operation history records precheck status, captured concurrency, `blockedAt`, `unblockedAt`, and `blockedDurationMs`, including drain, snapshot, checks, and cleanup. Old generations and rollback remain available, with the same complete validation on rollback.
+
+The management page offers manual refresh, background refresh enablement, and a cache interval of 5–1440 minutes (default 60). Catalog/status reads trigger asynchronous discovery when enabled and expired, without waiting for the registry. Repeated requests share one refresh; automatic failure retries respect the interval, while manual refresh can retry immediately. Last success, stale, and safe error states remain visible.
+
+Discovery follows bounded official npm distribution tags and validates all remote metadata in the batch before publishing immutable exact releases. It never installs packages, activates releases, replaces existing locks, or changes the curated recommendation. Filesystem publication failure may leave additive validated entries, but existing releases remain intact and refresh reports failure. Policy and last-good refresh state survive restart; current operations retain the concurrency captured at submission.
+
+New administrator routes are `GET/PUT /api/v1/admin/dsh/policy` and `POST /api/v1/admin/dsh/catalog/refresh`. `GET /catalog` retains its existing fields and adds `refresh`. Existing clients ignore additive fields; the UI keeps older server catalog support.
+
+### Recovering interrupted cleanup records
+
+JVM exit does not prove cleanup succeeded. An `INTERRUPTED` operation retaining `cleanupPending=true` keeps runtime writes locked in the UI. Stop the backend and DSH traffic, identify the operation’s candidate home, workspace and container owner, and verify that the orphan SDK and every tool descendant have stopped writing. Complete the orphan-lease checks below. Back up `operations/<operation ID>.json` under the install root, and only after confirmed cleanup set that record’s `cleanupPending` to `false`, retaining `INTERRUPTED`, generations and all other fields. Restart the backend and refresh history. Do not mark the interrupted operation successful or rewrite the active pointer. This remains an explicit operator recovery boundary after JVM loss; uncertain tool effects are not replayed automatically.
+
 ## SDK configuration
 
 Use the managed executable returned by installation (`bin/dsh` for 0.2.2-rc.1), or an independently verified absolute SDK executable path, profile `sdk`, an existing working directory, and a dedicated home root. Optional patch paths are an ordered JSON array of absolute files. MateClaw assigns a separate `DSH_HOME` for each workspace/employee pair and launches arguments directly, without a shell.

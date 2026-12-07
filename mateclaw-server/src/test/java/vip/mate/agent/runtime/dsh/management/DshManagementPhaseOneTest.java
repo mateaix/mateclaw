@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.never;
@@ -118,6 +119,7 @@ class DshManagementPhaseOneTest {
         var config = mock(DshRuntimeConfigService.class);
         when(config.resolve()).thenReturn(new DshRuntimeConfiguration("/bin/sh", "", root.toString(), "", "model", ""));
         var runtime = mock(DshRuntimeService.class);
+        doAnswer(invocation -> { ((Runnable) invocation.getArgument(0)).run(); return null; }).when(runtime).releaseHealthLease(any());
         when(runtime.testConnectionAtHome(any(), any())).thenReturn(Map.of("success", true));
         when(runtime.testTaskAtHome(any(), any())).thenReturn(Map.of("success", true));
         var installer = mock(DshPinnedInstaller.class);

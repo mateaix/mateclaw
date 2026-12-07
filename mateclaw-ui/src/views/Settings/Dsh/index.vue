@@ -38,6 +38,15 @@
 
       <div class="settings-card install-card">
         <div class="card-heading"><div><h3>版本升级与连接</h3><p>版本元数据由服务端从官方 npm 获取；添加版本后仍需安装并完成本机验证。升级会排空活动任务，在副本中验证后切换，并保留旧数据。</p></div></div>
+        <div class="actions"><button class="btn-secondary" :disabled="catalogBusy || refresh.refreshing || catalogUnsupported" @click="refreshCatalog">刷新版本清单</button></div>
+        <p v-if="catalogUnsupported" class="muted-note" role="status">当前服务端不支持后台刷新，保留已有版本清单</p>
+        <p v-else class="muted-note" role="status">{{ refresh.refreshing ? '正在后台刷新版本清单' : refresh.stale ? '清单已过期，保留上次可用版本' : '版本清单可用' }} · 上次成功：{{ refresh.lastSuccessAt || '尚无记录' }}<span v-if="refresh.errorCode || catalogError"> · 刷新失败，请检查官方 npm 连接后重试；现有版本仍保留。</span></p>
+        <div v-if="policyAvailable" class="form-grid">
+          <label><span>后台刷新清单</span><input :disabled="policyBusy" v-model="policy.refreshEnabled" type="checkbox" /></label>
+          <label><span>刷新间隔（分钟，5–1440）</span><input :disabled="policyBusy" v-model.number="policy.refreshIntervalMinutes" type="number" min="5" max="1440" /></label>
+          <label><span>检测并发数（1–4）</span><input :disabled="policyBusy" v-model.number="policy.checkConcurrency" type="number" min="1" max="4" /></label>
+          <button class="btn-secondary" :disabled="policyBusy" @click="savePolicy">保存管理策略</button>
+        </div><p v-if="policyMessage" class="muted-note">{{ policyMessage }}</p>
         <label>目标版本 <select v-model="targetVersion" :disabled="busy || runtimeLocked"><option v-for="release in status.catalog || []" :key="release.version" :value="release.version">{{ release.version }} · {{ release.channel === 'alpha' ? '实验预览' : release.version.includes('-') ? '预发布' : '正式版' }}</option></select></label>
         <div class="actions"><input v-model="exactVersion" aria-label="添加精确版本" placeholder="精确版本，例如 0.2.3-alpha.4" /><button class="btn-secondary" :disabled="busy || runtimeLocked || dirty || !exactVersion.trim()" @click="addVersion">添加版本</button></div><p v-if="selectedRelease" class="muted-note">Node.js：{{ selectedRelease.nodeRange || '由服务端检测' }} · {{ selectedRelease.version === status.recommendedVersion ? '推荐版本' : '显式选择版本' }} · 来源：{{ selectedRelease.source || '服务端可信清单' }}</p><p class="muted-note">当前版本：{{ status.activeVersion || '未知 / 外部安装' }}。候选版本需完成本机检测，不代表已通过所有平台验证。</p>
         <div class="actions">
@@ -57,6 +66,9 @@
         <p v-if="diagnosticsLegacy" class="muted-note">当前服务端不支持安装前诊断；安装时将使用旧版检查。</p>
         <div v-if="operation.id" class="muted-note" role="status">
           <strong>{{ phaseLabel(operation.state) }}</strong><span v-if="operation.installStage"> · {{ installStageLabel(operation.installStage) }}</span><span v-if="operation.installStageUpdatedAt || operation.updatedAt"> · 更新时间：{{ operation.installStageUpdatedAt || operation.updatedAt }}</span> · {{ operationMessage(operation) }}
+          <p v-if="operation.blockedAt">阻塞开始：{{ operation.blockedAt }} · 解除：{{ operation.unblockedAt || '尚未解除' }}<span v-if="operation.blockedDurationMs != null"> · 实际阻塞 {{ operation.blockedDurationMs }} ms</span></p>
+          <p v-if="operation.precheckStatus">预检查：{{ operation.precheckStatus }} · {{ operation.precheckCheckedAt || '尚未完成' }} · 检测并发：{{ operation.checkConcurrency || 1 }}</p>
+          <p v-if="operation.cleanupPending && operation.cleanupPending !== 'false'">等待清理完成；运行时写入保持锁定。</p>
           <p v-if="operation.homesChecked">已检查 {{ operation.homesChecked }} 个数据目录 · SDK {{ operation.handshakeStatus }} · 模型 {{ operation.taskStatus }}</p>
           <button v-if="canRollback(operation)" class="btn-secondary" :disabled="busy || runtimeLocked || dirty" @click="rollback(operation.id)">回滚版本和数据</button>
         </div>
@@ -89,7 +101,7 @@ const error = ref('')
 interface Check { success?: boolean; message?: string }
 interface Release { version: string; channel?: string; nodeRange?: string; source?: string }
 interface DshStatus { state?: string; readiness?: string; installed: boolean; enabled: boolean; config: { apiKeyConfigured?: boolean; executablePath?: string; workingDirectory?: string }; managed?: Record<string, string>; configRevision?: string; activeVersion?: string; activeGeneration?: string; recommendedVersion?: string; catalog?: Release[]; fileCheck?: Check; handshake?: Check; taskCheck?: Check; artifactManifestConfigured?: boolean }
-type Operation = Record<string, string>
+type Operation = Record<string, any>
 const status = reactive<DshStatus>({ state: 'NOT_INSTALLED', installed: false, enabled: false, config: {}, artifactManifestConfigured: false })
 const form = reactive(createEmptyDshConfigForm())
 const targetVersion = ref('')
@@ -105,12 +117,12 @@ const baseline = ref(JSON.stringify(form))
 const dirty = computed(() => JSON.stringify(form) !== baseline.value)
 const history = ref<Operation[]>([])
 const selectedRelease = computed(() => status.catalog?.find(item => item.version === targetVersion.value))
-const operation = reactive<Record<string, string>>({})
+const operation = reactive<Operation>({})
 const operationStarting = ref(false)
 const runtimeRefreshing = ref(false)
 const runtimeRefreshFailed = ref(false)
 const runtimeLocked = computed(() => operationStarting.value || runtimeRefreshing.value || upgrading.value)
-const upgrading = computed(() => !!operation.id && !['COMPLETED', 'FAILED', 'INTERRUPTED'].includes(operation.state || ''))
+const upgrading = computed(() => !!operation.cleanupPending && operation.cleanupPending !== 'false' || !!operation.id && !['COMPLETED', 'FAILED', 'INTERRUPTED'].includes(operation.state || ''))
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 let disposed = false
 function checkLabel(check?: Check) { return typeof check?.success !== 'boolean' ? '尚未检测' : check.success ? '通过' : '未通过' }
@@ -151,6 +163,50 @@ function applyResponse(response: { data?: DshStatus } | DshStatus) {
   }
 }
 
+const refresh = reactive<{ refreshing?: boolean; stale?: boolean; lastSuccessAt?: string; errorCode?: string }>({})
+const catalogBusy = ref(false)
+const catalogError = ref(false)
+const catalogUnsupported = ref(false)
+let catalogRequest = 0
+let catalogTimer: ReturnType<typeof setTimeout> | undefined
+const policy = reactive({ refreshEnabled: true, refreshIntervalMinutes: 60, checkConcurrency: 2 })
+const policyAvailable = ref(false)
+const policyBusy = ref(false)
+const policyMessage = ref('')
+async function loadPolicy() {
+  try { if (!dshApi.policy) return; const response = await dshApi.policy(); if (!disposed && response) { Object.assign(policy, response.data ?? response); policyAvailable.value = true } } catch { /* Optional on older servers. */ }
+}
+async function savePolicy() {
+  if (policyBusy.value) return
+  if (!Number.isInteger(policy.refreshIntervalMinutes) || policy.refreshIntervalMinutes < 5 || policy.refreshIntervalMinutes > 1440 || !Number.isInteger(policy.checkConcurrency) || policy.checkConcurrency < 1 || policy.checkConcurrency > 4) { policyMessage.value = '请填写有效的刷新间隔和检测并发数。'; return }
+  policyBusy.value = true
+  try { await dshApi.savePolicy({ ...policy }); if (!disposed) policyMessage.value = '管理策略已保存' } catch { if (!disposed) policyMessage.value = '保存管理策略失败，请重试。' } finally { policyBusy.value = false }
+}
+async function loadCatalog() {
+  const request = ++catalogRequest
+  if (catalogTimer) clearTimeout(catalogTimer)
+  try {
+    if (!dshApi.catalog) return
+    const response = await dshApi.catalog(); if (disposed || request !== catalogRequest || !response) return
+    const data = response.data ?? response
+    if (Array.isArray(data.catalog)) {
+      const selected = status.catalog?.find(item => item.version === targetVersion.value)
+      status.catalog = data.catalog.slice()
+      if (selected && !status.catalog!.some(item => item.version === selected.version)) status.catalog!.push(selected)
+    }
+    if (data.recommendedVersion) status.recommendedVersion = data.recommendedVersion
+    Object.assign(refresh, data.refresh || {})
+    catalogError.value = false
+    if (catalogTimer) clearTimeout(catalogTimer)
+    if (refresh.refreshing) catalogTimer = setTimeout(loadCatalog, 2000)
+  } catch { if (!disposed && request === catalogRequest) { catalogError.value = true; if (refresh.refreshing) catalogTimer = setTimeout(loadCatalog, 5000) } }
+}
+async function refreshCatalog() {
+  if (catalogBusy.value || disposed) return
+  catalogBusy.value = true
+  try { const response = await dshApi.refreshCatalog(); if (disposed) return; Object.assign(refresh, response?.data ?? response ?? {}); await loadCatalog() } catch (e: any) { if (!disposed) { if ([404, 405].includes(e?.response?.status)) { catalogUnsupported.value = true; catalogError.value = false } else catalogError.value = true } } finally { catalogBusy.value = false }
+}
+
 async function load() { if (!status.managed) loading.value = true; error.value = ''; try { const response = await dshApi.status(); if (disposed) return false; applyResponse(response); return true } catch (e: any) { error.value = e?.message || '读取 DSH 状态失败'; return false } finally { loading.value = false } }
 async function run(action: () => Promise<any>, message: string) {
   if (busy.value || disposed || runtimeLocked.value) return
@@ -181,7 +237,7 @@ async function persistDraft() {
 function save() { return run(persistDraft, 'DSH 配置已保存') }
 function saveAndTest() { return run(async () => { await persistDraft(); const response = await dshApi.testConnection(); return response }, 'DSH 配置已保存并完成 SDK 检测') }
 function addVersion() { if (dirty.value || runtimeLocked.value) return; return run(async () => { const version = exactVersion.value.trim(); const response = await dshApi.addVersion(version); targetVersion.value = version; exactVersion.value = ''; return response }, '版本已添加') }
-function phaseLabel(phase?: string) { return ({COMPLETED:'已完成', FAILED:'失败，请检查原因后重试', INTERRUPTED:'已中断，可重试', QUEUED:'等待执行', PREPARING:'准备候选版本', SNAPSHOTTING:'备份运行时数据', CHECKING:'检测 SDK 与模型', ACTIVATING:'激活候选版本', DRAINING:'等待活动任务结束', INSTALLING:'安装候选版本', VALIDATING:'验证候选版本', SWITCHING:'切换版本', ROLLING_BACK:'恢复旧版本'} as Record<string,string>)[phase || ''] || phase || '等待状态' }
+function phaseLabel(phase?: string) { return ({PRECHECKING:'安装前候选检测（仍可接收任务）', CLEANUP_PENDING:'等待检测进程清理，运行时仍锁定', COMPLETED:'已完成', FAILED:'失败，请检查原因后重试', INTERRUPTED:'已中断，可重试', QUEUED:'等待执行', PREPARING:'准备候选版本', SNAPSHOTTING:'备份运行时数据', CHECKING:'检测 SDK 与模型', ACTIVATING:'激活候选版本', DRAINING:'等待活动任务结束', INSTALLING:'安装候选版本', VALIDATING:'验证候选版本', SWITCHING:'切换版本', ROLLING_BACK:'恢复旧版本'} as Record<string,string>)[phase || ''] || phase || '等待状态' }
 function installStageLabel(stage: string) { return ({ DIAGNOSING: '诊断安装环境', RESOLVING: '解析可信版本', INSTALLING: '安装依赖', VERIFYING: '验证安装结果' } as Record<string,string>)[stage] || '安装阶段未知' }
 function diagnosticStatus(value: string) { return ({ PASS:'通过', FAIL:'未通过', WARN:'警告', UNKNOWN:'未知，尚未确认' } as Record<string,string>)[value] || '未知，尚未确认' }
 function diagnosticName(id: string) { return ({ platform:'本机平台', node:'Node.js', npm:'npm', storage:'安装存储空间', writable:'安装目录权限', disk:'磁盘空间' } as Record<string,string>)[id] || id }
@@ -317,8 +373,8 @@ function testConnection() { return run(async () => { const response: any = await
 function testTask() { return run(dshApi.testTask, 'DSH 模型任务通过') }
 function enable() { return run(dshApi.enable, 'DSH 已启用') }
 function disable() { return run(dshApi.disable, 'DSH 已停用') }
-onMounted(async () => { await load(); try { await loadHistory(); const item = history.value.find(item => !['COMPLETED', 'FAILED', 'INTERRUPTED'].includes(item.state || '')) || history.value[0]; if (item && !disposed) await selectOperation(item) } catch { /* Older servers may not expose operation history. */ } })
-onUnmounted(() => { disposed = true; if (pollTimer) clearTimeout(pollTimer) })
+onMounted(async () => { await load(); await Promise.all([loadCatalog(), loadPolicy()]); try { await loadHistory(); const item = history.value.find(item => !['COMPLETED', 'FAILED', 'INTERRUPTED'].includes(item.state || '')) || history.value[0]; if (item && !disposed) await selectOperation(item) } catch { /* Older servers may not expose operation history. */ } })
+onUnmounted(() => { disposed = true; if (catalogTimer) clearTimeout(catalogTimer); if (pollTimer) clearTimeout(pollTimer) })
 </script>
 
 <style scoped>

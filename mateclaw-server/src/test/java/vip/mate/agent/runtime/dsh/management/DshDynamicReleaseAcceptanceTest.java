@@ -50,6 +50,7 @@ class DshDynamicReleaseAcceptanceTest {
         Path originalHomes = Files.createDirectory(root.resolve("original-homes"));
         Path originalHome = Files.createDirectories(originalHomes.resolve("w/a"));
         Files.createDirectory(originalHome.resolve("profiles"));
+        Files.createDirectories(originalHomes.resolve("w/b/profiles"));
         Path marker = Files.writeString(originalHome.resolve("retained-marker"), "original-home-must-survive");
         var requests = new CopyOnWriteArrayList<JsonNode>();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -93,7 +94,12 @@ class DshDynamicReleaseAcceptanceTest {
             assertEquals("COMPLETED", upgraded.get("state"), upgraded.toString());
             assertEquals("PASSED", upgraded.get("handshakeStatus"));
             assertEquals("PASSED", upgraded.get("taskStatus"));
-            assertEquals("1", upgraded.get("homesChecked"));
+            assertEquals("2", upgraded.get("homesChecked"));
+            assertEquals("2", upgraded.get("checkConcurrency"));
+            assertEquals("PASSED", upgraded.get("precheckStatus"));
+            assertFalse(upgraded.get("blockedAt").isBlank());
+            assertFalse(upgraded.get("unblockedAt").isBlank());
+            assertTrue(Long.parseLong(upgraded.get("blockedDurationMs")) >= 0);
             assertEquals(ADDED, store.activeValues().get("dsh.runtime_version"));
             assertNotEquals(previousGeneration, store.activeGeneration());
             assertEquals("original-home-must-survive", Files.readString(marker));
@@ -114,13 +120,16 @@ class DshDynamicReleaseAcceptanceTest {
             assertEquals("COMPLETED", rollback.get("state"), rollback.toString());
             assertEquals("PASSED", rollback.get("handshakeStatus"));
             assertEquals("PASSED", rollback.get("taskStatus"));
+            assertEquals("PASSED", rollback.get("precheckStatus"));
+            assertEquals("2", rollback.get("homesChecked"));
+            assertTrue(Long.parseLong(rollback.get("blockedDurationMs")) >= 0);
             assertEquals(BASELINE, restoredStore.activeValues().get("dsh.runtime_version"));
             assertEquals("original-home-must-survive", Files.readString(marker));
             Path restoredMarker = Path.of(restoredStore.activeValues().get("dsh.home_root")).resolve("w/a/retained-marker");
             assertEquals(Files.readString(marker), Files.readString(restoredMarker));
             assertEquals(rollback.get("id"), restored.rollback(upgraded.get("id"), rollbackRevision, "dynamic-rollback").get("id"));
             assertEquals(2, restored.history().size());
-            assertTrue(requests.size() >= 2, "Real SDK model checks must reach the local Messages API on upgrade and rollback");
+            assertTrue(requests.size() >= 6, "Precheck and both copied homes must reach the local model on upgrade and rollback");
             assertTrue(requests.stream().allMatch(request -> request.path("model").asText().equals("dynamic-test")));
             System.out.println("DSH_DYNAMIC_ACCEPTANCE_OK root=" + root + " requests=" + requests.size());
         } finally {

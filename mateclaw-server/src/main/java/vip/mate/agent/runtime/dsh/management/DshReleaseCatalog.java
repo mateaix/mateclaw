@@ -106,25 +106,56 @@ public class DshReleaseCatalog {
     /** Fetches metadata only; dependency resolution and scripts never run on the request thread. */
     public Release addVersion(String version) throws Exception {
         exactVersion(version);
+        return addVersions(List.of(version)).getFirst();
+    }
+
+    /** Validates all remote metadata before publishing any new immutable descriptor. */
+    public List<Release> addVersions(List<String> versions) throws Exception {
+        if (versions == null || versions.size() > 8) throw new IllegalArgumentException("dsh.catalog_batch_invalid");
+        List<String> requested = new ArrayList<>(versions);
+        requested.forEach(DshReleaseCatalog::exactVersion);
         initialize();
-        if (Files.isRegularFile(descriptor(version))) return readRelease(version);
-        JsonNode metadata = mapper.readTree(fetchMetadata(version));
+        List<Release> staged = new ArrayList<>();
+        for (String version : requested) {
+            staged.add(Files.isRegularFile(descriptor(version)) ? readRelease(version)
+                    : validatedMetadata(version, mapper.readTree(fetchMetadata(version))));
+        }
+        // Remote failure publishes nothing. A filesystem failure can leave additive verified entries.
+        // Each individual descriptor is still durable and immutable, and old entries are never replaced.
+        for (Release release : staged) {
+            if (!Files.exists(descriptor(release.version()))) {
+                write(descriptor(release.version()), mapper.writeValueAsBytes(release));
+            }
+        }
+        List<Release> published = new ArrayList<>();
+        for (String version : requested) published.add(readRelease(version));
+        return List.copyOf(published);
+    }
+
+    private Release validatedMetadata(String version, JsonNode metadata) {
         String integrity = metadata.path("dist").path("integrity").asText();
         if (!PACKAGE.equals(metadata.path("name").asText()) || !version.equals(metadata.path("version").asText())
                 || !officialTarball(metadata.path("dist").path("tarball").asText()) || !validIntegrity(integrity))
             throw new IllegalArgumentException("dsh.official_release_metadata_invalid");
         String nodeRange = metadata.path("engines").path("node").asText(">=24.9.0");
         if (nodeRange.isBlank() || nodeRange.length() > 200) throw new IllegalArgumentException("dsh.node_range_invalid");
-        Release release = new Release(version, version.contains("-") ? "prerelease" : "stable", integrity,
+        return new Release(version, version.contains("-") ? "prerelease" : "stable", integrity,
                 nodeRange, true, "official-npm", false, "sdk", List.of("linux-x64", "darwin-arm64"));
-        write(descriptor(version), mapper.writeValueAsBytes(release));
-        return release;
     }
 
     protected String fetchMetadata(String version) throws Exception {
+        return fetchOfficial("@deepseek-ai%2fdsh/" + version.replace("+", "%2B"));
+    }
+
+    /** Uses the same bounded transport as exact metadata, with no redirects or credentials. */
+    protected String fetchDistributionTags() throws Exception {
+        return fetchOfficial("-/package/@deepseek-ai%2fdsh/dist-tags");
+    }
+
+    private String fetchOfficial(String endpoint) throws Exception {
         HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
                 .followRedirects(HttpClient.Redirect.NEVER).build();
-        HttpRequest request = HttpRequest.newBuilder(URI.create(REGISTRY + "@deepseek-ai%2fdsh/" + version.replace("+", "%2B")))
+        HttpRequest request = HttpRequest.newBuilder(URI.create(REGISTRY + endpoint))
                 .timeout(Duration.ofSeconds(20)).header("Accept", "application/json").GET().build();
         var response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
         try (var input = response.body()) {

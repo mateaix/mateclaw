@@ -13,6 +13,9 @@ final class DshManagementErrors {
         var match = CODE.matcher(error.getMessage() == null ? "" : error.getMessage());
         String code = match.find() ? match.group(1) : "dsh.operation_failed";
         return switch (code) {
+            case "dsh.management_policy_invalid" -> new Failure(code, 400, "Use a refresh interval of 5–1440 minutes and check concurrency of 1–4; inspect the persisted policy if it cannot be read.");
+            case "dsh.management_policy_unwritable" -> new Failure(code, 500, "The management policy could not be saved. Check the backend installation directory permissions.");
+            case "dsh.catalog_refresh_failed", "dsh.catalog_refresh_state_invalid" -> new Failure(code, 503, "Could not refresh the official catalog. The retained versions remain available; check registry connectivity and retry.");
             case "dsh.exact_version_required" -> new Failure(code, 400, "Enter an exact version such as 0.2.3-alpha.4, not a tag or version range.");
             case "dsh.unsupported_version" -> new Failure(code, 400, "Add the exact official npm version to the catalog before installing it.");
             case "dsh.stale_configuration", "dsh.idempotency_conflict" -> new Failure(code, 409, "Configuration changed. Refresh the runtime status and retry the operation.");

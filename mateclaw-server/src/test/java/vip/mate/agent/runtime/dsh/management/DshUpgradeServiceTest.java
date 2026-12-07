@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -60,6 +61,7 @@ class DshUpgradeServiceTest {
         DshRuntimeConfigService config = mock(DshRuntimeConfigService.class);
         when(config.resolve()).thenReturn(new DshRuntimeConfiguration("/bin/dsh", "", root.toString(), "", "model", "", "sdk", List.of(), home.toString()));
         DshRuntimeService runtime = mock(DshRuntimeService.class);
+        doAnswer(invocation -> { ((Runnable) invocation.getArgument(0)).run(); return null; }).when(runtime).releaseHealthLease(any());
         when(runtime.testConnectionAtHome(any(), any())).thenReturn(Map.of("success", false));
         DshPinnedInstaller installer = mock(DshPinnedInstaller.class);
         when(installer.install(eq("0.2.0-rc.1"), any())).thenReturn(new DshPinnedInstaller.Installation("0.2.0-rc.1", "darwin-arm64", "/bin/dsh", "hash"));
@@ -94,6 +96,7 @@ class DshUpgradeServiceTest {
         DshRuntimeConfigService config = mock(DshRuntimeConfigService.class);
         when(config.resolve()).thenReturn(new DshRuntimeConfiguration("/bin/dsh", "", root.toString(), "", "model", ""));
         DshRuntimeService runtime = mock(DshRuntimeService.class);
+        doAnswer(invocation -> { ((Runnable) invocation.getArgument(0)).run(); return null; }).when(runtime).releaseHealthLease(any());
         when(runtime.testConnectionAtHome(any(), any())).thenReturn(Map.of("success", true));
         when(runtime.testTaskAtHome(any(), any())).thenAnswer(invocation -> {
             Files.writeString(((Path) invocation.getArgument(1)).resolve("probe"), "candidate");
@@ -108,7 +111,7 @@ class DshUpgradeServiceTest {
         assertEquals("PASSED", op.get("taskStatus"));
         assertNotEquals(previous, store.activeGeneration());
         assertFalse(Files.exists(home.resolve("w/a/probe")));
-        verify(runtime, times(2)).testTaskAtHome(any(), any());
+        verify(runtime, times(3)).testTaskAtHome(any(), any());
         String rollbackRevision = store.revision();
         Map<String, String> rollback = service.rollback(op.get("id"), rollbackRevision, "rollback-1");
         assertEquals(rollback.get("id"), service.rollback(op.get("id"), rollbackRevision, "rollback-1").get("id"));

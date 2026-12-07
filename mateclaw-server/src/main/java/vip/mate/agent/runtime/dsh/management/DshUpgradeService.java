@@ -19,12 +19,23 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 /** Asynchronous, journaled preparation and activation of isolated runtime generations. */
 @Service
@@ -35,17 +46,32 @@ public class DshUpgradeService {
     private final DshPinnedInstaller installer;
     private final ObjectMapper mapper;
     private final Executor executor;
+    private final DshManagementPolicy policy;
+    private final AtomicBoolean cleanupRetryRunning = new AtomicBoolean();
+    private final Map<String, PendingFailure> pendingFailures = new ConcurrentHashMap<>();
 
     @Autowired
     public DshUpgradeService(DshGenerationStore store, DshRuntimeConfigService config,
+                             DshRuntimeService runtime, DshPinnedInstaller installer, ObjectMapper mapper,
+                             DshManagementPolicy policy) {
+        this(store, config, runtime, installer, mapper, task -> Thread.ofVirtual().name("dsh-upgrade").start(task), policy);
+    }
+
+    public DshUpgradeService(DshGenerationStore store, DshRuntimeConfigService config,
                              DshRuntimeService runtime, DshPinnedInstaller installer, ObjectMapper mapper) {
-        this(store, config, runtime, installer, mapper, task -> Thread.ofVirtual().name("dsh-upgrade").start(task));
+        this(store, config, runtime, installer, mapper, task -> Thread.ofVirtual().name("dsh-upgrade").start(task), null);
     }
 
     DshUpgradeService(DshGenerationStore store, DshRuntimeConfigService config,
                       DshRuntimeService runtime, DshPinnedInstaller installer, ObjectMapper mapper, Executor executor) {
+        this(store, config, runtime, installer, mapper, executor, null);
+    }
+
+    DshUpgradeService(DshGenerationStore store, DshRuntimeConfigService config,
+                      DshRuntimeService runtime, DshPinnedInstaller installer, ObjectMapper mapper,
+                      Executor executor, DshManagementPolicy policy) {
         this.store = store; this.config = config; this.runtime = runtime; this.installer = installer;
-        this.mapper = mapper; this.executor = executor;
+        this.mapper = mapper; this.executor = executor; this.policy = policy;
     }
 
     public Map<String, Object> status() {
@@ -83,6 +109,7 @@ public class DshUpgradeService {
     }
 
     public List<Map<String, String>> history() {
+        retryCleanup();
         String active = store.activeRuntimeGeneration();
         return store.operations().stream().map(operation -> publicOperation(operation, active)).toList();
     }
@@ -116,7 +143,26 @@ public class DshUpgradeService {
                 previous, expectedRevision, idempotencyKey);
     }
 
-    public Map<String, String> operation(String id) { return publicOperation(store.operation(id), store.activeRuntimeGeneration()); }
+    public Map<String, String> operation(String id) {
+        retryCleanup();
+        return publicOperation(store.operation(id), store.activeRuntimeGeneration());
+    }
+
+    private void retryCleanup() {
+        if (!cleanupRetryRunning.compareAndSet(false, true)) return;
+        try {
+            Thread.ofVirtual().name("dsh-upgrade-cleanup-retry").start(() -> {
+                try { runtime.retryPendingHealthCleanup(); }
+                catch (RuntimeException ignored) { /* Keep the admission gate until a later removal retry succeeds. */ }
+                finally {
+                    try { pendingFailures.values().forEach(PendingFailure::attempt); }
+                    finally { cleanupRetryRunning.set(false); }
+                }
+            });
+        } catch (RuntimeException ignored) {
+            cleanupRetryRunning.set(false);
+        }
+    }
 
     private static boolean terminal(String state) {
         return "COMPLETED".equals(state) || "FAILED".equals(state) || "INTERRUPTED".equals(state);
@@ -126,7 +172,8 @@ public class DshUpgradeService {
         Map<String, String> result = new HashMap<>();
         for (String field : List.of("id", "kind", "targetVersion", "restoreGeneration", "expectedRevision", "state",
                 "createdAt", "updatedAt", "candidateGeneration", "previousGeneration", "message", "handshakeStatus",
-                "handshakeCheckedAt", "taskStatus", "taskCheckedAt", "homesChecked", "errorCode", "installStage", "installStageUpdatedAt")) {
+                "handshakeCheckedAt", "taskStatus", "taskCheckedAt", "homesChecked", "errorCode", "installStage", "installStageUpdatedAt",
+                "precheckStatus", "precheckCheckedAt", "checkConcurrency", "blockedAt", "unblockedAt", "blockedDurationMs", "cleanupPending")) {
             if (operation.containsKey(field)) result.put(field, operation.get(field));
         }
         boolean rollback = "COMPLETED".equals(operation.get("state"))
@@ -143,6 +190,8 @@ public class DshUpgradeService {
         Map<String, String> op = DshGenerationStore.owner();
         op.putAll(Map.of("id", id, "kind", kind, "targetVersion", version, "restoreGeneration", restore,
                 "expectedRevision", revision == null ? "" : revision, "state", "QUEUED", "createdAt", Instant.now().toString()));
+        op.put("checkConcurrency", Integer.toString(policy == null ? 2 : policy.values().checkConcurrency()));
+        op.put("cleanupPending", "false");
         if (store.createOperation(id, op)) executor.execute(() -> run(new HashMap<>(op)));
         Map<String, String> existing = operation(id);
         if (!version.equals(existing.get("targetVersion")) || !op.get("expectedRevision").equals(existing.get("expectedRevision"))
@@ -153,6 +202,7 @@ public class DshUpgradeService {
     private void run(Map<String, String> op) {
         String id = op.get("id");
         boolean gate = false;
+        List<CompletableFuture<Void>> cleanups = Collections.synchronizedList(new ArrayList<>());
         try {
             String candidate = "run-" + UUID.randomUUID();
             op.put("candidateGeneration", candidate);
@@ -168,8 +218,22 @@ public class DshUpgradeService {
                     installation = installer.install(op.get("targetVersion"), directory.resolve("package"));
                 }
             }
+            Map<String, String> precheckValues = op.get("kind").equals("rollback")
+                    ? new HashMap<>(store.generationValues(op.get("restoreGeneration"))) : snapshot(config.resolve());
+            if (!op.get("kind").equals("rollback")) precheckValues.putAll(store.activeValues());
+            applyInstallation(precheckValues, installation);
+            Path precheckHome = Files.createDirectories(directory.resolve("precheck-home"));
+            precheckValues.put("dsh.home_root", precheckHome.toString());
+            snapshotPatches(precheckValues, directory.resolve("precheck-patches"));
+            transition(op, "PRECHECKING", "Checking SDK and model in an independent candidate home");
+            CheckResult precheck = checkHome(DshRuntimeConfigResolver.resolve(precheckValues, Map.of(), Map.of()), precheckHome, cleanups);
+            op.put("precheckStatus", precheck.error() == null ? "PASSED" : "FAILED");
+            op.put("precheckCheckedAt", Instant.now().toString());
+            store.saveOperation(id, op);
+            if (precheck.error() != null) throw precheck.error();
             store.beginUpgrade(id, op.get("expectedRevision"));
             gate = true;
+            op.put("blockedAt", Instant.now().toString());
             transition(op, "DRAINING", "Waiting for active DSH turns; new DSH turns are temporarily blocked");
             if (!store.awaitDrained(Duration.ofSeconds(60))) throw new IllegalStateException("dsh.drain_timeout");
             Map<String, String> current = snapshot(config.resolve());
@@ -188,15 +252,7 @@ public class DshUpgradeService {
             copyHome(source, home);
             candidateValues.put("dsh.home_root", home.toString());
             snapshotPatches(candidateValues, directory.resolve("patches"));
-            if (installation != null) {
-                candidateValues.put("dsh.executable_path", installation.executablePath());
-                candidateValues.put("dsh.runtime_version", installation.version());
-                candidateValues.put("dsh.platform", installation.platform());
-                candidateValues.put("dsh.integrity", installation.integrity());
-                String profile = installer.profileForVersion(installation.version());
-                candidateValues.put("dsh.profile", profile == null || profile.isBlank() ? "sdk" : profile);
-                candidateValues.put("dsh.cordis_config_path", "");
-            }
+            applyInstallation(candidateValues, installation);
             transition(op, "CHECKING", "Checking candidate SDK and model task");
             DshRuntimeConfiguration resolved = DshRuntimeConfigResolver.resolve(candidateValues, Map.of(), Map.of());
             List<Path> homes = new ArrayList<>();
@@ -205,35 +261,183 @@ public class DshUpgradeService {
                         .map(Path::getParent).forEach(homes::add);
             }
             if (homes.isEmpty()) homes.add(Files.createDirectories(home.resolve("candidate-check")));
-            int checked = 0;
-            for (Path affectedHome : homes) {
-                Map<String, Object> handshake = runtime.testConnectionAtHome(resolved, affectedHome);
-                op.put("handshakeStatus", Boolean.TRUE.equals(handshake.get("success")) ? "PASSED" : "FAILED");
-                op.put("handshakeCheckedAt", Instant.now().toString());
-                store.saveOperation(id, op);
-                if (!Boolean.TRUE.equals(handshake.get("success"))) throw new IllegalStateException("dsh.candidate_handshake_failed");
-                Map<String, Object> task = runtime.testTaskAtHome(resolved, affectedHome);
-                op.put("taskStatus", Boolean.TRUE.equals(task.get("success")) ? "PASSED" : "FAILED");
-                op.put("taskCheckedAt", Instant.now().toString());
-                op.put("homesChecked", Integer.toString(++checked));
-                store.saveOperation(id, op);
-                if (!Boolean.TRUE.equals(task.get("success"))) throw new IllegalStateException("dsh.candidate_model_check_failed");
-            }
+            List<CheckResult> results = checkHomes(resolved, homes, Integer.parseInt(op.get("checkConcurrency")), cleanups);
+            op.put("handshakeStatus", results.stream().allMatch(CheckResult::handshakePassed) ? "PASSED" : "FAILED");
+            op.put("handshakeCheckedAt", Instant.now().toString());
+            op.put("taskStatus", results.stream().allMatch(CheckResult::taskPassed) ? "PASSED" : "FAILED");
+            op.put("taskCheckedAt", Instant.now().toString());
+            op.put("homesChecked", Long.toString(results.stream().filter(CheckResult::taskAttempted).count()));
+            store.saveOperation(id, op);
+            for (CheckResult result : results) if (result.error() != null) throw result.error();
+            if (results.size() != homes.size() || cleanups.stream().anyMatch(cleanup -> !cleanup.isDone()))
+                throw new IllegalStateException("dsh.candidate_model_check_failed");
             transition(op, "ACTIVATING", "Candidate checks passed; committing generation");
             store.activate(id, candidate, candidateValues);
             transition(op, "COMPLETED", "Version and home switched together; old generation retained");
         } catch (Exception error) {
             if (error instanceof InterruptedException) Thread.currentThread().interrupt();
-            if (op.getOrDefault("candidateGeneration", "!").equals(store.activeRuntimeGeneration())) {
-                transition(op, "COMPLETED", "Activation committed; recovered completion record");
-                return;
+            failAfterCleanup(op, error, gate, cleanups);
+            return;
+        }
+        try { releaseGate(op, gate); }
+        catch (RuntimeException error) { failAfterCleanup(op, error, gate, cleanups); }
+    }
+
+    private void applyInstallation(Map<String, String> values, DshPinnedInstaller.Installation installation) {
+        if (installation == null) return;
+        values.put("dsh.executable_path", installation.executablePath());
+        values.put("dsh.runtime_version", installation.version());
+        values.put("dsh.platform", installation.platform());
+        values.put("dsh.integrity", installation.integrity());
+        String profile = installer.profileForVersion(installation.version());
+        values.put("dsh.profile", profile == null || profile.isBlank() ? "sdk" : profile);
+        values.put("dsh.cordis_config_path", "");
+    }
+
+    private record CheckResult(boolean handshakePassed, boolean taskPassed, boolean taskAttempted, Exception error) {}
+
+    private CheckResult checkHome(DshRuntimeConfiguration configuration, Path home,
+                                  List<CompletableFuture<Void>> cleanups) {
+        boolean handshake = false;
+        boolean taskAttempted = false;
+        try {
+            handshake = healthCall(() -> runtime.testConnectionAtHome(configuration, home), cleanups);
+            if (!handshake) throw new IllegalStateException("dsh.candidate_handshake_failed");
+            taskAttempted = true;
+            if (!healthCall(() -> runtime.testTaskAtHome(configuration, home), cleanups))
+                throw new IllegalStateException("dsh.candidate_model_check_failed");
+            return new CheckResult(true, true, true, null);
+        } catch (Exception error) {
+            return new CheckResult(handshake, false, taskAttempted, error);
+        }
+    }
+
+    private boolean healthCall(Supplier<Map<String, Object>> check, List<CompletableFuture<Void>> cleanups) {
+        CompletableFuture<Void> cleaned = new CompletableFuture<>();
+        cleanups.add(cleaned);
+        Map<String, Object> result;
+        try { result = check.get(); }
+        finally {
+            // Consume the runtime ThreadLocal before this worker starts any other check.
+            runtime.releaseHealthLease(() -> cleaned.complete(null));
+        }
+        return Boolean.TRUE.equals(result.get("success")) && cleaned.isDone();
+    }
+
+    private List<CheckResult> checkHomes(DshRuntimeConfiguration configuration, List<Path> homes, int concurrency,
+                                         List<CompletableFuture<Void>> cleanups) {
+        int workers = Math.min(homes.size(), Math.max(1, Math.min(4, concurrency)));
+        ExecutorService pool = Executors.newFixedThreadPool(workers, Thread.ofVirtual().name("dsh-candidate-check-", 0).factory());
+        ConcurrentLinkedQueue<CheckResult> results = new ConcurrentLinkedQueue<>();
+        AtomicInteger next = new AtomicInteger();
+        AtomicBoolean failed = new AtomicBoolean();
+        List<Future<?>> tasks = new ArrayList<>();
+        boolean interrupted = false;
+        try {
+            for (int i = 0; i < workers; i++) tasks.add(pool.submit(() -> {
+                while (!failed.get()) {
+                    int index = next.getAndIncrement();
+                    if (index >= homes.size() || failed.get()) return;
+                    CheckResult result = checkHome(configuration, homes.get(index), cleanups);
+                    if (result.error() != null) failed.set(true);
+                    results.add(result);
+                }
+            }));
+        } finally {
+            pool.shutdown();
+            // Do not cancel siblings: their processes and ThreadLocal cleanup ownership must drain normally.
+            for (Future<?> task : tasks) {
+                boolean finished = false;
+                while (!finished) {
+                    try { task.get(); finished = true; }
+                    catch (InterruptedException error) { interrupted = true; failed.set(true); }
+                    catch (Exception error) {
+                        failed.set(true); finished = true;
+                        results.add(new CheckResult(false, false, false, new IllegalStateException("dsh.candidate_model_check_failed")));
+                    }
+                }
             }
+            boolean terminated = false;
+            while (!terminated) {
+                try { terminated = pool.awaitTermination(1, TimeUnit.SECONDS); }
+                catch (InterruptedException error) { interrupted = true; }
+            }
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+                results.add(new CheckResult(false, false, false, new InterruptedException("Candidate checks interrupted")));
+            }
+        }
+        return List.copyOf(results);
+    }
+
+    private void failAfterCleanup(Map<String, String> op, Exception error, boolean gate,
+                                  List<CompletableFuture<Void>> cleanups) {
+        CompletableFuture<Void> allCleaned = CompletableFuture.allOf(cleanups.toArray(CompletableFuture[]::new));
+        PendingFailure pending = new PendingFailure(op, error, gate, allCleaned);
+        pendingFailures.put(op.get("id"), pending);
+        if (!allCleaned.isDone()) pending.markPending();
+        pending.finishing.set(false);
+        // Register only after every worker has exited. A failed journal write remains retryable from status polls.
+        allCleaned.thenRun(pending::attempt);
+    }
+
+    private final class PendingFailure {
+        private final Map<String, String> operation;
+        private final Exception error;
+        private final boolean gate;
+        private final CompletableFuture<Void> cleaned;
+        private final AtomicBoolean finishing = new AtomicBoolean(true);
+        private boolean committed;
+
+        private PendingFailure(Map<String, String> operation, Exception error, boolean gate, CompletableFuture<Void> cleaned) {
+            this.operation = operation; this.error = error; this.gate = gate; this.cleaned = cleaned;
+            this.committed = "COMPLETED".equals(operation.get("state"));
+        }
+
+        private void markPending() {
+            operation.put("cleanupPending", "true");
+            operation.put("errorCode", DshManagementErrors.from(error).code());
+            try {
+                transition(operation, "CLEANUP_PENDING", "Waiting for candidate cleanup and operation recovery; active generation retained");
+            } catch (RuntimeException ignored) { /* Retain the finalizer and admission gate for a later journal retry. */ }
+        }
+
+        private void attempt() {
+            if (pendingFailures.get(operation.get("id")) != this || !cleaned.isDone()
+                    || !finishing.compareAndSet(false, true)) return;
+            try {
+                if (pendingFailures.get(operation.get("id")) != this) return;
+                finishFailure(operation, error, gate, committed);
+                pendingFailures.remove(operation.get("id"), this);
+            } catch (RuntimeException ignored) {
+                committed |= "COMPLETED".equals(operation.get("state"));
+                markPending();
+            } finally {
+                finishing.set(false);
+            }
+        }
+    }
+
+    private void finishFailure(Map<String, String> op, Exception error, boolean gate, boolean committed) {
+        op.put("cleanupPending", "false");
+        if (committed || op.getOrDefault("candidateGeneration", "!").equals(store.activeRuntimeGeneration())) {
+            op.remove("errorCode");
+            transition(op, "COMPLETED", "Activation committed; recovered completion record");
+        } else {
             DshManagementErrors.Failure failure = DshManagementErrors.from(error);
             op.put("errorCode", failure.code());
             transition(op, "FAILED", failure.message());
-        } finally {
-            if (gate) store.finishUpgrade(id);
         }
+        releaseGate(op, gate);
+    }
+
+    private void releaseGate(Map<String, String> op, boolean gate) {
+        if (!gate) return;
+        store.finishUpgrade(op.get("id"));
+        Instant unblocked = op.containsKey("unblockedAt") ? Instant.parse(op.get("unblockedAt")) : Instant.now();
+        op.put("unblockedAt", unblocked.toString());
+        op.put("blockedDurationMs", Long.toString(Math.max(0, Duration.between(Instant.parse(op.get("blockedAt")), unblocked).toMillis())));
+        store.saveOperation(op.get("id"), op);
     }
 
     private Map<String, String> snapshot(DshRuntimeConfiguration c) throws IOException {

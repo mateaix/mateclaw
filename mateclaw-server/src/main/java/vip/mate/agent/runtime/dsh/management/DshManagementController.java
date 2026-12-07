@@ -2,7 +2,7 @@ package vip.mate.agent.runtime.dsh.management;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -26,11 +26,29 @@ import java.util.UUID;
 @Tag(name = "DeepSeek Harness Runtime Management")
 @RestController
 @RequestMapping("/api/v1/admin/dsh")
-@RequiredArgsConstructor
 public class DshManagementController {
     private final DshManagementService managementService;
     private final DshUpgradeService upgrades;
     private final DshProcessSupervisor processSupervisor;
+
+    private final DshManagementPolicy policy;
+    private final DshCatalogRefreshService refresh;
+
+    @Autowired
+    public DshManagementController(DshManagementService managementService, DshUpgradeService upgrades,
+                                   DshProcessSupervisor processSupervisor, DshManagementPolicy policy,
+                                   DshCatalogRefreshService refresh) {
+        this.managementService = managementService;
+        this.upgrades = upgrades;
+        this.processSupervisor = processSupervisor;
+        this.policy = policy;
+        this.refresh = refresh;
+    }
+
+    public DshManagementController(DshManagementService managementService, DshUpgradeService upgrades,
+                                   DshProcessSupervisor processSupervisor) {
+        this(managementService, upgrades, processSupervisor, null, null);
+    }
 
     public record UpgradeRequest(String targetVersion, String expectedRevision, String idempotencyKey) {}
     public record RollbackRequest(String expectedRevision, String idempotencyKey) {}
@@ -43,6 +61,7 @@ public class DshManagementController {
         Map<String, Object> status = new LinkedHashMap<>(managementService.status());
         status.putAll(upgrades.status());
         status.put("containment", processSupervisor.status());
+        if (refresh != null) status.put("catalogRefresh", refresh.status(true));
         return R.ok(status);
     }
 
@@ -73,7 +92,25 @@ public class DshManagementController {
     @GetMapping("/catalog")
     @RequireGlobalAdmin
     public R<Map<String, Object>> catalog() {
-        return R.ok(Map.of("catalog", upgrades.releases(), "recommendedVersion", upgrades.recommendedVersion()));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("catalog", upgrades.releases());
+        result.put("recommendedVersion", upgrades.recommendedVersion());
+        if (refresh != null) result.put("refresh", refresh.status(true));
+        return R.ok(result);
+    }
+
+    @PostMapping("/catalog/refresh")
+    @RequireGlobalAdmin
+    public R<Map<String, Object>> refreshCatalog() { return R.ok(refresh.refresh()); }
+
+    @GetMapping("/policy")
+    @RequireGlobalAdmin
+    public R<DshManagementPolicy.Values> policy() { return R.ok(policy.values()); }
+
+    @PutMapping("/policy")
+    @RequireGlobalAdmin
+    public R<DshManagementPolicy.Values> savePolicy(@RequestBody DshManagementPolicy.Values values) {
+        return R.ok(policy.update(values));
     }
 
     @PostMapping("/catalog/versions")
