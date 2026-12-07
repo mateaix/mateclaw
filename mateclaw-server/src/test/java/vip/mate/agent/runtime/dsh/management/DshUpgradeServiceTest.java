@@ -13,8 +13,17 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.List;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class DshUpgradeServiceTest {
     @TempDir Path root;
@@ -72,7 +81,7 @@ class DshUpgradeServiceTest {
         assertEquals("private-content", Files.readString(outside));
     }
     @ParameterizedTest
-    @ValueSource(strings={"0.2.0-rc.1", "0.2.2-rc.1", "0.2.2-rc.5", "0.2.3-alpha.2"})
+    @ValueSource(strings={"0.2.0-rc.1", "0.2.2-rc.1", "0.2.2-rc.5", "0.2.3-alpha.2", "0.2.3-alpha.4"})
     void candidateChecksEveryCopiedProfileBeforeActivation(String targetVersion) throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         DshGenerationStore store = new DshGenerationStore(root.toString(), mapper, new SettingCrypto("test"));

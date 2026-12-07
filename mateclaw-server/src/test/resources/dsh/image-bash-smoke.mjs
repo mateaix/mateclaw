@@ -7,7 +7,8 @@ const load = async name => import(pathToFileURL(require.resolve(`@deepseek-ai/${
 const { Context } = await load('cordis');
 const ctx = new Context();
 const version = require('@deepseek-ai/dsh/package.json').version;
-const batchExecutor = ['0.2.2-rc.5', '0.2.3-alpha.2'].includes(version);
+const composableRegistry = version === '0.2.3-alpha.4';
+const batchExecutor = composableRegistry || ['0.2.2-rc.5', '0.2.3-alpha.2'].includes(version);
 mkdirSync('/tmp/dsh-smoke-workspace', { recursive: true });
 for (const [name, config] of [
   ['dsh-system-prompt', {}], ['dsh-session-projection', {}],
@@ -23,10 +24,18 @@ for (const [name, config] of [
   ctx.plugin(plugin.default ?? plugin, config);
 }
 if (batchExecutor) {
-  const executor = await load('dsh-tool-executor-native');
+  const executor = await load(composableRegistry ? 'dsh-tool-registry-native' : 'dsh-tool-executor-native');
   ctx.plugin(executor.default ?? executor, {});
 }
-for (let i=0; i<100 && !ctx.tools?.get('bash'); i++) await new Promise(resolve => setTimeout(resolve, 20));
+for (let i = 0; i < 100; i++) {
+  try {
+    if (ctx.tools?.get('bash')) break;
+  } catch (error) {
+    // The composable registry is unavailable until its asynchronous mount settles.
+    if (error?.code !== 'TOOL_REGISTRY_UNAVAILABLE') throw error;
+  }
+  await new Promise(resolve => setTimeout(resolve, 20));
+}
 const execute = async input => {
   if (!batchExecutor) return ctx.tools.execute(input);
   const batch = await ctx.tools.execute({

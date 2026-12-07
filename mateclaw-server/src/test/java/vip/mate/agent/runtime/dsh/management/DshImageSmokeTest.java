@@ -6,14 +6,19 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Run against the Dockerfile's runtime-base target, without a model key or database.
  * MATECLAW_DSH_IMAGE_SMOKE=your-amd64-image mvn -pl mateclaw-server -am test
@@ -51,7 +56,7 @@ class DshImageSmokeTest {
             }
         }
         Path libs = Files.createDirectories(temp.resolve("libs"));
-        for (String entry : System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")).split(java.io.File.pathSeparator)) {
+        for (String entry : System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")).split(File.pathSeparator)) {
             Path jar = Path.of(entry);
             String name = jar.getFileName().toString();
             if (name.endsWith(".jar") && (name.startsWith("jackson-") || name.startsWith("spring-core-")
@@ -77,7 +82,7 @@ class DshImageSmokeTest {
             Files.copy(input, temp.resolve("bash-smoke.mjs"));
         }
         var command = new ArrayList<>(List.of("docker", "run", "--rm", "--platform", "linux/amd64",
-                "--name", "mateclaw-dsh-image-smoke-" + java.util.UUID.randomUUID(),
+                "--name", "mateclaw-dsh-image-smoke-" + UUID.randomUUID(),
                 "--env", "CHECK_DSH_BASH=" + checkBash,
                 "--volume", temp.toAbsolutePath() + ":/checks:ro", "--entrypoint", "bash",
                 System.getenv("MATECLAW_DSH_IMAGE_SMOKE"), "-ec", """
@@ -91,7 +96,7 @@ class DshImageSmokeTest {
                 else
                   echo 'DSH_BWRAP_RESTRICTED: host namespace permissions required for bwrap'
                 fi
-                for version in 0.2.0-rc.1 0.2.1-rc.2 0.2.2-rc.1 0.2.2-rc.5 0.2.3-alpha.2; do
+                for version in 0.2.0-rc.1 0.2.1-rc.2 0.2.2-rc.1 0.2.2-rc.5 0.2.3-alpha.2 0.2.3-alpha.4; do
                 java -cp '/checks/classes:/checks/libs/*' \
                   'vip.mate.agent.runtime.dsh.management.DshImageSmokeTest$InstallerMain' "$version"
                 if [ "$CHECK_DSH_BASH" = true ]; then
@@ -128,7 +133,7 @@ class DshImageSmokeTest {
                     .redirectErrorStream(true).start();
             try {
                 if (!cli.waitFor(20, TimeUnit.SECONDS)) throw new AssertionError("dsh CLI timeout");
-                String version = new String(cli.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                String version = new String(cli.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
                 if (cli.exitValue() != 0 || !version.contains(installed.version())) throw new AssertionError(version);
             } finally {
                 if (cli.isAlive()) cli.destroyForcibly();

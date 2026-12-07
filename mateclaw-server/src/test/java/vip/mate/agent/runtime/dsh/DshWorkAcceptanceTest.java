@@ -7,7 +7,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import reactor.core.publisher.Flux;
 import vip.mate.agent.runtime.RuntimeEventStreamAdapter;
 import vip.mate.agent.runtime.contract.RuntimeEventType;
@@ -31,8 +31,13 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** Real SDK/tools with a deterministic local model endpoint, without credentials or user data. */
 @EnabledIfEnvironmentVariable(named = "MATECLAW_DSH_WORK_ACCEPTANCE_ROOT", matches = ".+")
@@ -41,15 +46,15 @@ class DshWorkAcceptanceTest {
     private final ObjectMapper json = new ObjectMapper();
 
     @ParameterizedTest
-    @ValueSource(strings = {"0.2.2-rc.5", "0.2.3-alpha.2"})
-    void realFileAndShellWorkReachesChatCardsWithFailureAndUsage(String version) throws Exception {
+    @CsvSource({"0.2.2-rc.5,false", "0.2.3-alpha.2,false", "0.2.3-alpha.4,false", "0.2.3-alpha.4,true"})
+    void realFileAndShellWorkReachesChatCardsWithFailureAndUsage(String version, boolean childFails) throws Exception {
         Path workspace = Files.createDirectory(temp.resolve("workspace"));
         Path target = Files.writeString(workspace.resolve("work.txt"), "before");
         var requests = new CopyOnWriteArrayList<JsonNode>();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var executor = Executors.newCachedThreadPool();
         server.setExecutor(executor);
-        server.createContext("/", exchange -> respond(exchange, requests, target));
+        server.createContext("/", exchange -> respond(exchange, requests, target, childFails));
         server.start();
         try {
             var config = mock(DshRuntimeConfigService.class);
@@ -96,8 +101,16 @@ class DshWorkAcceptanceTest {
             assertTrue(requests.size() >= 7);
             assertEquals(1, events.stream().filter(e -> e.type() == RuntimeEventType.SUBAGENT_STARTED).count());
             assertEquals(1, events.stream().filter(e -> e.type() == RuntimeEventType.SUBAGENT_FINISHED
-                    && Boolean.TRUE.equals(e.data().get("success"))
-                    && "CHILD_DONE".equals(e.data().get("resultPreview"))).count());
+                    && Boolean.valueOf(!childFails).equals(e.data().get("success"))
+                    && (childFails || "CHILD_DONE".equals(e.data().get("resultPreview")))).count());
+            if (childFails) {
+                String parentRequests = requests.stream().filter(r -> !isChild(r))
+                        .map(JsonNode::toString).reduce("", String::concat);
+                assertTrue(parentRequests.contains("HTTP status: 400"),
+                        "The parent must receive the alpha.4 child failure diagnostic");
+                assertFalse(parentRequests.contains("PRIVATE_CHILD_FAILURE_DETAIL"),
+                        "Raw model errors must not leak into parent settlement messages");
+            }
             assertTrue(requests.stream().allMatch(r -> r.path("max_tokens").asInt() == 1000));
             assertTrue(requests.getFirst().path("system").toString().contains(instruction),
                     "Employee instructions must reach the model as system content");
@@ -107,11 +120,19 @@ class DshWorkAcceptanceTest {
         }
     }
 
-    private void respond(HttpExchange exchange, List<JsonNode> requests, Path target) throws IOException {
+    private void respond(HttpExchange exchange, List<JsonNode> requests, Path target, boolean childFails) throws IOException {
         JsonNode request = json.readTree(exchange.getRequestBody());
         requests.add(request);
         boolean child = isChild(request);
         int step = (int) requests.stream().filter(item -> !isChild(item)).count();
+        if (child && childFails) {
+            byte[] error = "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"PRIVATE_CHILD_FAILURE_DETAIL\"}}"
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(400, error.length);
+            try (var output = exchange.getResponseBody()) { output.write(error); }
+            return;
+        }
         if (child) {
             try { Thread.sleep(1000); }
             catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
