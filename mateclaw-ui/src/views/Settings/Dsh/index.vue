@@ -4,7 +4,7 @@
       <div>
         <div class="mc-page-kicker">运行时管理</div>
         <h2 class="section-title">DeepSeek Harness</h2>
-        <p class="section-desc">使用 SDK profile 接入。分别检查文件、SDK 握手与真实模型任务，按固定版本升级。</p>
+        <p class="section-desc">使用 SDK profile 接入。分别检查文件、SDK 握手与真实模型任务，选择可信版本安装或升级。</p>
       </div>
       <span class="state-pill" :class="`state-${state.toLowerCase()}`">{{ stateLabel }}</span>
     </div>
@@ -16,44 +16,45 @@
       </div>
     </div>
 
-    <div v-if="error" class="settings-card error-card">{{ error }}</div>
+    <div v-if="error" class="settings-card error-card">{{ error }}<button v-if="runtimeRefreshFailed" class="btn-secondary" :disabled="busy" @click="retryRuntimeRefresh">重试刷新运行时状态</button></div>
     <div v-if="loading" class="settings-card loading-card">正在读取 DSH 运行时状态...</div>
 
     <template v-else>
       <div class="settings-card">
         <div class="card-heading"><div><h3>运行时配置</h3><p>托管配置优先于 application.yml 和旧环境变量。</p></div><span v-if="status.config?.apiKeyConfigured" class="configured-badge">API Key 已配置</span></div>
-        <div class="form-grid">
-          <label><span>可执行文件</span><input v-model="form.executable_path" placeholder="/absolute/path/to/dsh" /></label>
-          <label><span>SDK Profile</span><input v-model="form.profile" readonly /></label>
-          <label><span>独立数据根目录</span><input v-model="form.home_root" placeholder="留空使用托管目录" /></label>
-          <label><span>可选 Patch 绝对路径（JSON 数组）</span><input v-model="form.patch_paths" placeholder='["/path/to/patch.yml"]' /></label>
-          <label v-if="form.cordis_config_path"><span>旧 Cordis 配置（迁移时清空，不会自动转为 Patch）</span><input v-model="form.cordis_config_path" /></label>
-          <label><span>工作目录</span><input v-model="form.working_directory" placeholder="/path/to/workspace" /></label>
-          <label><span>DeepSeek Base URL</span><input v-model="form.base_url" placeholder="https://api.deepseek.com/anthropic" /></label>
-          <label><span>模型</span><input v-model="form.model_name" placeholder="deepseek-v4-flash" /></label>
-          <label><span>API Key</span><input v-model="form.api_key" type="password" autocomplete="new-password" placeholder="留空表示保持当前值" /></label>
+        <p class="muted-note">留空的连接参数可继承已有 Provider 配置；API Key 留空保持当前值。</p><button class="btn-secondary" @click="advanced = !advanced">{{ advanced ? '收起高级配置' : '高级配置' }}</button><div class="form-grid">
+          <label v-if="advanced"><span>可执行文件</span><input :disabled="runtimeLocked" v-model="form.executable_path" placeholder="/absolute/path/to/dsh" /></label>
+          <label v-if="advanced"><span>SDK Profile</span><input :disabled="runtimeLocked" v-model="form.profile" readonly /></label>
+          <label v-if="advanced"><span>独立数据根目录</span><input :disabled="runtimeLocked" v-model="form.home_root" placeholder="留空使用托管目录" /></label>
+          <label v-if="advanced"><span>可选 Patch 绝对路径（JSON 数组）</span><input :disabled="runtimeLocked" v-model="form.patch_paths" placeholder='["/path/to/patch.yml"]' /></label>
+          <label v-if="form.cordis_config_path"><span>旧 Cordis 配置（迁移时清空，不会自动转为 Patch）</span><input :disabled="runtimeLocked" v-model="form.cordis_config_path" /></label>
+          <label v-if="advanced"><span>工作目录</span><input :disabled="runtimeLocked" v-model="form.working_directory" placeholder="/path/to/workspace" /></label>
+          <label><span>DeepSeek Base URL</span><input :disabled="runtimeLocked" v-model="form.base_url" placeholder="https://api.deepseek.com/anthropic" /></label>
+          <label><span>模型</span><input :disabled="runtimeLocked" v-model="form.model_name" placeholder="deepseek-v4-flash" /></label>
+          <label><span>API Key</span><input :disabled="runtimeLocked" v-model="form.api_key" type="password" autocomplete="new-password" placeholder="留空表示保持当前值" /></label>
         </div>
-        <div class="actions"><button class="btn-primary" :disabled="busy || upgrading" @click="save">保存配置</button><button class="btn-secondary" :disabled="busy || upgrading" @click="verify">验证配置</button></div>
+        <p v-if="dirty" class="muted-note">有未保存的修改，请先保存，再安装、添加版本、回滚、检测或启用。</p><div class="actions"><button class="btn-primary" :disabled="busy || runtimeLocked" @click="save">保存配置</button><button class="btn-primary" :disabled="busy || runtimeLocked" @click="saveAndTest">保存并检测</button><button class="btn-secondary" :disabled="busy || runtimeLocked || dirty" @click="verify">验证配置</button></div>
       </div>
 
       <div class="settings-card install-card">
-        <div class="card-heading"><div><h3>版本升级与连接</h3><p>版本与依赖使用固定清单。升级会排空活动任务，在副本中验证后切换，并保留旧数据。</p></div></div>
-        <label>目标版本 <select v-model="targetVersion" :disabled="busy || upgrading"><option v-for="release in status.catalog || []" :key="release.version" :value="release.version">{{ release.version }} · {{ release.channel === 'alpha' ? '实验预览' : release.version.includes('-') ? '预发布' : '正式版' }}</option></select></label>
-        <p class="muted-note">当前版本：{{ status.activeVersion || '未知 / 外部安装' }}。候选版本需完成本机检测，不代表已通过所有平台验证。</p>
+        <div class="card-heading"><div><h3>版本升级与连接</h3><p>版本元数据由服务端从官方 npm 获取；添加版本后仍需安装并完成本机验证。升级会排空活动任务，在副本中验证后切换，并保留旧数据。</p></div></div>
+        <label>目标版本 <select v-model="targetVersion" :disabled="busy || runtimeLocked"><option v-for="release in status.catalog || []" :key="release.version" :value="release.version">{{ release.version }} · {{ release.channel === 'alpha' ? '实验预览' : release.version.includes('-') ? '预发布' : '正式版' }}</option></select></label>
+        <div class="actions"><input v-model="exactVersion" aria-label="添加精确版本" placeholder="精确版本，例如 0.2.3-alpha.4" /><button class="btn-secondary" :disabled="busy || runtimeLocked || dirty || !exactVersion.trim()" @click="addVersion">添加版本</button></div><p v-if="selectedRelease" class="muted-note">Node.js：{{ selectedRelease.nodeRange || '由服务端检测' }} · {{ selectedRelease.version === status.recommendedVersion ? '推荐版本' : '显式选择版本' }} · 来源：{{ selectedRelease.source || '服务端可信清单' }}</p><p class="muted-note">当前版本：{{ status.activeVersion || '未知 / 外部安装' }}。候选版本需完成本机检测，不代表已通过所有平台验证。</p>
         <div class="actions">
-          <button class="btn-secondary" :disabled="busy || upgrading || !targetVersion" @click="install">安装 / 升级所选版本</button>
-          <button class="btn-secondary" :disabled="busy || upgrading || !status.installed" @click="testConnection">测试 SDK 握手</button>
-          <button class="btn-secondary" :disabled="busy || upgrading || !status.installed" @click="testTask">测试真实模型</button>
-          <button v-if="status.enabled" class="btn-danger" :disabled="busy || upgrading" @click="disable">停用</button>
-          <button v-else class="btn-primary" :disabled="busy || !canEnable" @click="enable">启用 DSH</button>
+          <button class="btn-secondary" :disabled="busy || runtimeLocked || dirty || !targetVersion" @click="install">安装 / 升级所选版本</button>
+          <button class="btn-secondary" :disabled="busy || runtimeLocked || dirty || !status.installed" @click="testConnection">测试 SDK 握手</button>
+          <button class="btn-secondary" :disabled="busy || runtimeLocked || dirty || !status.installed" @click="testTask">测试真实模型</button>
+          <button v-if="status.enabled" class="btn-danger" :disabled="busy || runtimeLocked" @click="disable">停用</button>
+          <button v-else class="btn-primary" :disabled="busy || dirty || !canEnable" @click="enable">启用 DSH</button>
         </div>
-        <p class="muted-note">自动安装候选支持 Linux x64 / macOS arm64 和 npm。0.2.2 候选要求 Node.js 24.9+（24.x）；0.2.3-alpha.2 / alpha.4 要求 Node.js 24.22.3+（24.x），仅供显式选择验证；保留的 0.2.0 / 0.2.1 / 0.1.7 支持 Node.js 22 / 24。自定义地址必须支持 Messages API；官方根地址会转换为 /anthropic。真实模型测试和升级验证会调用已配置的模型。</p>
+        <p class="muted-note">安装前会检测本机平台、Node.js 与版本完整性；真实模型测试会调用已配置的模型。</p>
         <div v-if="operation.id" class="muted-note" role="status">
-          <strong>{{ operation.state }}</strong> · {{ operation.message }}
+          <strong>{{ phaseLabel(operation.state) }}</strong> · {{ operationMessage(operation) }}
           <p v-if="operation.homesChecked">已检查 {{ operation.homesChecked }} 个数据目录 · SDK {{ operation.handshakeStatus }} · 模型 {{ operation.taskStatus }}</p>
-          <button v-if="operation.state === 'COMPLETED' && operation.previousGeneration" class="btn-secondary" :disabled="busy || upgrading" @click="rollback">回滚版本和数据</button>
+          <button v-if="canRollback(operation)" class="btn-secondary" :disabled="busy || runtimeLocked || dirty" @click="rollback(operation.id)">回滚版本和数据</button>
         </div>
-        <p class="muted-note">回滚会恢复旧 DSH 数据快照，保留新版本数据供核对；不会撤销工具写入工作目录的文件，也不会删除 MateClaw 聊天记录。</p>
+        <div v-if="history.length" class="muted-note"><h4>操作历史</h4><div v-for="item in history" :key="item.id"><button class="btn-secondary" :disabled="runtimeLocked" @click="selectOperation(item)">{{ item.targetVersion || item.kind || '版本操作' }} · {{ phaseLabel(item.state) }} · {{ item.createdAt }}</button><button v-if="canRollback(item)" class="btn-secondary" :disabled="busy || runtimeLocked || dirty" @click="rollback(item.id)">回滚此版本和数据</button></div></div>
+        <p class="muted-note">回滚会恢复所选旧版本的运行时配置和 DSH 数据快照，保留新版本数据供核对；不会撤销工具写入工作目录的文件，也不会删除 MateClaw 聊天记录。</p>
         <p class="muted-note">DSH 自带工具由其 profile 管理，不提供 MateClaw 宿主审批；启用成员文件隔离时禁止运行。</p>
       </div>
 
@@ -78,17 +79,34 @@ import {
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
-const status = reactive<any>({ state: 'NOT_INSTALLED', installed: false, enabled: false, config: {}, artifactManifestConfigured: false })
+interface Check { success?: boolean; message?: string }
+interface Release { version: string; channel?: string; nodeRange?: string; source?: string }
+interface DshStatus { state?: string; readiness?: string; installed: boolean; enabled: boolean; config: { apiKeyConfigured?: boolean; executablePath?: string; workingDirectory?: string }; managed?: Record<string, string>; configRevision?: string; activeVersion?: string; activeGeneration?: string; recommendedVersion?: string; catalog?: Release[]; fileCheck?: Check; handshake?: Check; taskCheck?: Check; artifactManifestConfigured?: boolean }
+type Operation = Record<string, string>
+const status = reactive<DshStatus>({ state: 'NOT_INSTALLED', installed: false, enabled: false, config: {}, artifactManifestConfigured: false })
 const form = reactive(createEmptyDshConfigForm())
 const targetVersion = ref('')
+const exactVersion = ref('')
+const advanced = ref(false)
+const baseline = ref(JSON.stringify(form))
+const dirty = computed(() => JSON.stringify(form) !== baseline.value)
+const history = ref<Operation[]>([])
+const selectedRelease = computed(() => status.catalog?.find(item => item.version === targetVersion.value))
 const operation = reactive<Record<string, string>>({})
+const operationStarting = ref(false)
+const runtimeRefreshing = ref(false)
+const runtimeRefreshFailed = ref(false)
+const runtimeLocked = computed(() => operationStarting.value || runtimeRefreshing.value || upgrading.value)
 const upgrading = computed(() => !!operation.id && !['COMPLETED', 'FAILED', 'INTERRUPTED'].includes(operation.state || ''))
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 let disposed = false
-function checkLabel(check: any) { return typeof check?.success !== 'boolean' ? '尚未检测' : check.success ? '通过' : '未通过' }
-const state = computed(() => String(status.state || 'NOT_INSTALLED'))
-const stateLabel = computed(() => ({ MIGRATION_REQUIRED: '需要迁移旧配置', UNVERIFIED_VERSION: '版本待验证', NOT_INSTALLED: '未安装', INSTALLING: '安装中', INSTALLED_UNCONFIGURED: '已安装待验证', CONFIG_INVALID: '配置不完整', CHECKING: '检测中', CHECK_FAILED: '检测失败', READY: '已就绪', ENABLED: '已启用' } as Record<string, string>)[state.value] || state.value)
-const canEnable = computed(() => status.handshake?.success === true && !['CONFIG_INVALID', 'MIGRATION_REQUIRED'].includes(state.value) && !upgrading.value)
+function checkLabel(check?: Check) { return typeof check?.success !== 'boolean' ? '尚未检测' : check.success ? '通过' : '未通过' }
+const state = computed(() => {
+  const reported = status.readiness || status.state || 'NOT_INSTALLED'
+  return reported === 'READY' && status.handshake?.success !== true ? 'INSTALLED_UNCHECKED' : reported
+})
+const stateLabel = computed(() => ({ MIGRATION_REQUIRED: '需要迁移旧配置', UNVERIFIED_VERSION: '版本待验证', NOT_INSTALLED: '未安装', INSTALLING: '安装中', INSTALLED_UNCONFIGURED: '已安装待验证', CONFIG_INVALID: '配置不完整', CHECKING: '检测中', CHECK_FAILED: '检测失败', INSTALLED_UNCHECKED: '已安装待验证', SDK_CONNECTED: 'SDK 已连接，模型任务待检测', MODEL_VERIFIED: '模型任务已验证', READY: '已就绪', ENABLED: '已启用' } as Record<string, string>)[state.value] || state.value)
+const canEnable = computed(() => status.installed && status.handshake?.success === true && !['CONFIG_INVALID', 'MIGRATION_REQUIRED'].includes(state.value) && !runtimeLocked.value)
 const steps = computed(() => [
   { id: 1, title: '安装', description: status.installed ? '运行时已发现' : '安装固定 SDK 版本', done: status.installed, active: !status.installed },
   { id: 2, title: '配置', description: status.config?.workingDirectory ? '连接参数已解析' : '填写运行目录，可复用已有 Provider Key', done: !!status.config?.workingDirectory && state.value !== 'CONFIG_INVALID', active: status.installed && state.value === 'CONFIG_INVALID' },
@@ -96,18 +114,33 @@ const steps = computed(() => [
   { id: 4, title: '启用', description: status.enabled ? 'DSH 已接管运行时' : '启用后新任务使用托管配置', done: status.enabled, active: canEnable.value && !status.enabled },
 ])
 
-function applyResponse(response: any) {
-  const data = response?.data ?? response
+function applyResponse(response: { data?: DshStatus } | DshStatus) {
+  const data = ('data' in response ? response.data : response) as DshStatus
+  const generationChanged = !!data.activeGeneration && data.activeGeneration !== status.activeGeneration
   Object.assign(status, data)
+  if (generationChanged && data.managed && dirty.value) {
+    const incoming = managedConfigToForm(data.managed)
+    const previous = JSON.parse(baseline.value) as typeof form
+    for (const field of ['executable_path', 'home_root', 'profile', 'patch_paths', 'cordis_config_path'] as const) {
+      form[field] = incoming[field]
+      previous[field] = incoming[field]
+    }
+    baseline.value = JSON.stringify(previous)
+  }
   const versions: string[] = (data?.catalog || []).map((release: { version: string }) => release.version)
   if (!versions.includes(targetVersion.value)) {
-    targetVersion.value = versions.includes(data?.activeVersion) ? data.activeVersion : versions[0] || ''
+    targetVersion.value = data.activeVersion && versions.includes(data.activeVersion) ? data.activeVersion : data.recommendedVersion && versions.includes(data.recommendedVersion) ? data.recommendedVersion : versions[0] || ''
   }
-  if (data?.managed) Object.assign(form, managedConfigToForm(data.managed))
+  if (data.managed && !dirty.value) {
+    Object.assign(form, managedConfigToForm(data.managed))
+    baseline.value = JSON.stringify(form)
+    try { formToManagedConfig(form) } catch { advanced.value = true }
+  }
 }
 
-async function load() { loading.value = true; error.value = ''; try { applyResponse(await dshApi.status()) } catch (e: any) { error.value = e?.message || '读取 DSH 状态失败' } finally { loading.value = false } }
+async function load() { if (!status.managed) loading.value = true; error.value = ''; try { const response = await dshApi.status(); if (disposed) return false; applyResponse(response); return true } catch (e: any) { error.value = e?.message || '读取 DSH 状态失败'; return false } finally { loading.value = false } }
 async function run(action: () => Promise<any>, message: string) {
+  if (busy.value || disposed || runtimeLocked.value) return
   busy.value = true; error.value = ''
   try {
     const response: any = await action()
@@ -123,39 +156,90 @@ async function run(action: () => Promise<any>, message: string) {
     mcToast.error(error.value)
   } finally { busy.value = false }
 }
-function save() { return run(() => dshApi.saveConfig(formToManagedConfig(form)), 'DSH 配置已保存') }
+async function persistDraft() {
+  const saved = JSON.stringify(form)
+  const result = await dshApi.saveConfig(formToManagedConfig(form))
+  const savedForm = JSON.parse(saved) as typeof form
+  savedForm.api_key = ''
+  baseline.value = JSON.stringify(savedForm)
+  if (JSON.stringify(form) === saved) form.api_key = ''
+  return result
+}
+function save() { return run(persistDraft, 'DSH 配置已保存') }
+function saveAndTest() { return run(async () => { await persistDraft(); const response = await dshApi.testConnection(); return response }, 'DSH 配置已保存并完成 SDK 检测') }
+function addVersion() { if (dirty.value || runtimeLocked.value) return; return run(async () => { const version = exactVersion.value.trim(); const response = await dshApi.addVersion(version); targetVersion.value = version; exactVersion.value = ''; return response }, '版本已添加') }
+function phaseLabel(phase?: string) { return ({COMPLETED:'已完成', FAILED:'失败，请检查原因后重试', INTERRUPTED:'已中断，可重试', QUEUED:'等待执行', PREPARING:'准备候选版本', SNAPSHOTTING:'备份运行时数据', CHECKING:'检测 SDK 与模型', ACTIVATING:'激活候选版本', DRAINING:'等待活动任务结束', INSTALLING:'安装候选版本', VALIDATING:'验证候选版本', SWITCHING:'切换版本', ROLLING_BACK:'恢复旧版本'} as Record<string,string>)[phase || ''] || phase || '等待状态' }
+function operationMessage(item: Operation) {
+  const guidance = ({
+    'dsh.install_failed': '安装失败，请检查 Node.js / npm 是否满足要求，以及官方 npm 网络连接，然后重试。',
+    'dsh.candidate_model_check_failed': '候选版本模型检测未通过，请检查模型名称、API Key 和 Base URL 后重试。',
+    'dsh.stale_configuration': '配置已发生变化，请刷新状态后重试。未保存的修改会保留。',
+    'dsh.drain_timeout': '等待活动任务结束超时，请等待任务完成后重试。',
+  } as Record<string, string>)[item.errorCode || '']
+  return guidance || item.message || ''
+}
+function canRollback(item: Operation) { return item.rollbackAvailable === 'true' || (item.rollbackAvailable == null && item.state === 'COMPLETED' && !!item.previousGeneration) }
+async function loadHistory() { if (!dshApi.history) return; const response = await dshApi.history(); if (!disposed) history.value = response.data || [] }
+async function selectOperation(item: Operation) { if (runtimeLocked.value) return; if (pollTimer) clearTimeout(pollTimer); Object.keys(operation).forEach(key => delete operation[key]); Object.assign(operation, item); await pollOperation() }
 function verify() { return run(dshApi.verify, 'DSH 配置验证完成') }
 async function install() {
-  return startOperation(() => dshApi.upgrade({ targetVersion: targetVersion.value, expectedRevision: status.configRevision, idempotencyKey: crypto.randomUUID() }))
+  return startOperation(() => dshApi.install({ targetVersion: targetVersion.value, expectedRevision: status.configRevision || '', idempotencyKey: crypto.randomUUID() }))
 }
-async function rollback() {
-  if (!window.confirm('恢复旧 DSH 数据快照？升级后的内部会话状态不会合并回旧版本；工作目录文件保持现状，新数据将保留。')) return
-  return startOperation(() => dshApi.rollback(operation.id, { expectedRevision: status.configRevision, idempotencyKey: crypto.randomUUID() }))
+async function rollback(id: string) {
+  if (dirty.value || busy.value || runtimeLocked.value) return
+  if (!window.confirm('恢复所选旧版本的运行时配置和 DSH 数据快照？升级后的内部会话状态不会合并回旧版本；工作目录文件保持现状，新数据将保留。')) return
+  return startOperation(() => dshApi.rollback(id, { expectedRevision: status.configRevision || '', idempotencyKey: crypto.randomUUID() }))
 }
 async function startOperation(action: () => Promise<any>) {
+  if (busy.value || disposed || dirty.value || runtimeLocked.value) return
+  operationStarting.value = true
   busy.value = true; error.value = ''
   try {
     const response: any = await action()
+    if (disposed) return
+    Object.keys(operation).forEach(key => delete operation[key])
     Object.assign(operation, response?.data ?? response)
-    sessionStorage.setItem('dsh-upgrade-operation', operation.id)
+    try { await loadHistory() } catch { /* Polling remains available on older servers. */ }
     await pollOperation()
   } catch (e: any) { error.value = e?.message || '升级操作失败' }
-  finally { busy.value = false }
+  finally { operationStarting.value = false; busy.value = false }
 }
 async function pollOperation() {
   if (disposed || !operation.id) return
+  const id = operation.id
   try {
-    const response: any = await dshApi.upgradeStatus(operation.id)
-    Object.assign(operation, response?.data ?? response)
+    const response = await dshApi.upgradeStatus(id)
+    if (disposed || operation.id !== id) return
+    const next = response?.data ?? response
+    if (['COMPLETED', 'FAILED', 'INTERRUPTED'].includes(next.state || '')) runtimeRefreshing.value = true
+    Object.assign(operation, next)
     if (upgrading.value) pollTimer = setTimeout(pollOperation, 2000)
-    else { await load(); if (operation.state !== 'COMPLETED') error.value = operation.message || '升级未完成' }
-  } catch (e: any) { error.value = e?.message || '读取升级状态失败'; if (!disposed) pollTimer = setTimeout(pollOperation, 5000) }
+    else { await refreshRuntimeStatus() }
+  } catch (e: any) { if (disposed || operation.id !== id) return; error.value = e?.message || '读取升级状态失败'; pollTimer = setTimeout(pollOperation, 5000) }
+}
+async function refreshRuntimeStatus() {
+  runtimeRefreshing.value = true
+  const refreshed = await load()
+  if (disposed) return
+  runtimeRefreshFailed.value = !refreshed
+  if (!refreshed) {
+    error.value = `${error.value || '读取状态失败'}。运行时切换后的配置尚未确认，保存已锁定，请重试刷新。`
+    return
+  }
+  runtimeRefreshing.value = false
+  try { await loadHistory() } catch { /* History is optional for legacy servers. */ }
+  if (operation.state !== 'COMPLETED') error.value = operationMessage(operation) || '升级未完成'
+}
+async function retryRuntimeRefresh() {
+  if (busy.value || disposed) return
+  busy.value = true
+  try { await refreshRuntimeStatus() } finally { busy.value = false }
 }
 function testConnection() { return run(async () => { const response: any = await dshApi.testConnection(); const data = response?.data ?? response; if (data?.success === false) throw new Error(data.message || 'DSH SDK 握手失败'); return response }, 'DSH SDK 握手通过') }
 function testTask() { return run(dshApi.testTask, 'DSH 模型任务通过') }
 function enable() { return run(dshApi.enable, 'DSH 已启用') }
 function disable() { return run(dshApi.disable, 'DSH 已停用') }
-onMounted(async () => { await load(); const id = sessionStorage.getItem('dsh-upgrade-operation'); if (id) { operation.id = id; await pollOperation() } })
+onMounted(async () => { await load(); try { await loadHistory(); const item = history.value.find(item => !['COMPLETED', 'FAILED', 'INTERRUPTED'].includes(item.state || '')) || history.value[0]; if (item && !disposed) await selectOperation(item) } catch { /* Older servers may not expose operation history. */ } })
 onUnmounted(() => { disposed = true; if (pollTimer) clearTimeout(pollTimer) })
 </script>
 

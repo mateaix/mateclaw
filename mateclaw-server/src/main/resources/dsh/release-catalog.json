@@ -1,0 +1,110 @@
+{
+  "recommendedVersion": "0.2.2-rc.5",
+  "allowedInstallScripts": [
+    "@deepseek-ai/dsh-subprocess-local",
+    "@google/genai",
+    "koffi",
+    "node-pty",
+    "protobufjs"
+  ],
+  "releases": [
+    {
+      "version": "0.2.0-rc.1",
+      "channel": "next",
+      "integrity": "sha512-F6hKNVoGgBDIzSiyRaIlobq4UD6cwxUjh+nwXqcDmufDh87TE1izsYzs8L5cZNpF2JmPnFM1mXRNnRJ0cs43ng==",
+      "nodeRange": "^22.0.0 || ^24.0.0",
+      "managedPatch": false,
+      "source": "bootstrap",
+      "prepared": true,
+      "profile": "sdk",
+      "platforms": [
+        "linux-x64",
+        "darwin-arm64"
+      ]
+    },
+    {
+      "version": "0.2.2-rc.5",
+      "channel": "candidate",
+      "integrity": "sha512-cNbp12tLYLUTXaVli7zwwMjzmmEVCD1PRldg4oKtXM4+lFYckcaliMS2PU/FoThB4iAN/fKOSID0nrtRZU4Gjw==",
+      "nodeRange": "^24.9.0",
+      "managedPatch": true,
+      "source": "bootstrap",
+      "prepared": true,
+      "profile": "sdk",
+      "platforms": [
+        "linux-x64",
+        "darwin-arm64"
+      ]
+    },
+    {
+      "version": "0.2.3-alpha.4",
+      "channel": "alpha",
+      "integrity": "sha512-3kGUvztI16kWRm0ThLscWnwH5fPRJeN2I0Ajue+hiTBZPNttctUuW64nP3NpHPELADD8OZG86e6qiyBvKkoIlA==",
+      "nodeRange": "^24.22.3",
+      "managedPatch": true,
+      "source": "bootstrap",
+      "prepared": true,
+      "profile": "sdk",
+      "platforms": [
+        "linux-x64",
+        "darwin-arm64"
+      ]
+    },
+    {
+      "version": "0.2.3-alpha.2",
+      "channel": "alpha",
+      "integrity": "sha512-mi5hq96nk5x6HPU6gkcHSUZEKs0/xoyd8MV7GCTDpULYlcJVIUkfn5JiNv+UAMaV22VO4VQwbLWnjkFBV5b/ig==",
+      "nodeRange": "^24.22.3",
+      "managedPatch": true,
+      "source": "bootstrap",
+      "prepared": true,
+      "profile": "sdk",
+      "platforms": [
+        "linux-x64",
+        "darwin-arm64"
+      ]
+    },
+    {
+      "version": "0.2.2-rc.1",
+      "channel": "candidate",
+      "integrity": "sha512-ijR9UEVYkG15Q/Q79JzvzLBzQOQfc63VLr9n6flpwHPhr5IKn2UxthnSoto/P9l7qGd7pPvI1Ra6TW7LH3oKpg==",
+      "nodeRange": "^24.9.0",
+      "managedPatch": true,
+      "source": "bootstrap",
+      "prepared": true,
+      "profile": "sdk",
+      "platforms": [
+        "linux-x64",
+        "darwin-arm64"
+      ]
+    },
+    {
+      "version": "0.2.1-rc.2",
+      "channel": "candidate",
+      "integrity": "sha512-tvY+yhfKRifthbqPe/OK0AYxM5ZkvqfYq/jMYgJcEUxiRRL1Vwra3Ti5TB6AXgSWQdiPHYh/Vp6SJa9yHwMNuw==",
+      "nodeRange": "^22.0.0 || ^24.0.0",
+      "managedPatch": false,
+      "source": "bootstrap",
+      "prepared": true,
+      "profile": "sdk",
+      "platforms": [
+        "linux-x64",
+        "darwin-arm64"
+      ]
+    },
+    {
+      "version": "0.1.7-rc.2",
+      "channel": "latest",
+      "integrity": "sha512-SQFhriLvza8GnFApnC5/32AgpcyKxrWnYXhvwDOLJdgWpkCX2EexyR9c8kCkMITJXnFLEN3Qb2CEh0W36vkLyw==",
+      "nodeRange": "^22.0.0 || ^24.0.0",
+      "managedPatch": false,
+      "source": "bootstrap",
+      "prepared": true,
+      "profile": "sdk",
+      "platforms": [
+        "linux-x64",
+        "darwin-arm64"
+      ]
+    }
+  ]
+}

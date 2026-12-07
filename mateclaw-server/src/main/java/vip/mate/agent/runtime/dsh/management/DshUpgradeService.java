@@ -49,13 +49,42 @@ public class DshUpgradeService {
     }
 
     public Map<String, Object> status() {
-        return Map.of("configRevision", store.revision(), "activeGeneration", store.activeGeneration(),
-                "activeVersion", store.activeValues().getOrDefault("dsh.runtime_version", "unknown"),
-                "catalog", DshPinnedInstaller.catalog(), "supportStatus", "CANDIDATE_REQUIRES_VALIDATION");
+        Map<String, Object> result = new HashMap<>();
+        result.put("configRevision", store.revision());
+        result.put("activeGeneration", store.activeGeneration());
+        result.put("activeRuntimeGeneration", store.activeRuntimeGeneration());
+        result.put("activeVersion", store.activeValues().getOrDefault("dsh.runtime_version", "unknown"));
+        result.put("catalog", releases());
+        result.put("recommendedVersion", recommendedVersion());
+        result.put("supportStatus", "CANDIDATE_REQUIRES_VALIDATION");
+        List<Map<String, String>> history = history();
+        result.put("history", history);
+        result.put("currentOperation", history.stream().filter(value -> !terminal(value.get("state"))).findFirst().orElse(Map.of()));
+        return result;
+    }
+
+    public List<DshReleaseCatalog.Release> releases() {
+        var releases = installer.releases();
+        return releases == null || releases.isEmpty() ? DshReleaseCatalog.bootstrapReleases() : releases;
+    }
+
+    public String recommendedVersion() {
+        String recommended = installer.recommendedVersion();
+        if (recommended != null && !recommended.isBlank()) return recommended;
+        return releases().getFirst().version();
+    }
+
+    public DshReleaseCatalog.Release addVersion(String version) throws Exception {
+        return installer.addVersion(version);
+    }
+
+    public List<Map<String, String>> history() {
+        String active = store.activeRuntimeGeneration();
+        return store.operations().stream().map(operation -> publicOperation(operation, active)).toList();
     }
 
     public Map<String, String> upgrade(String targetVersion, String expectedRevision, String idempotencyKey) {
-        DshPinnedInstaller.release(targetVersion);
+        installer.validateTarget(targetVersion);
         return submit("upgrade", targetVersion, "", expectedRevision, idempotencyKey);
     }
 
@@ -75,7 +104,7 @@ public class DshUpgradeService {
                     || !prior.get("expectedRevision").equals(expectedRevision)) throw new IllegalStateException("dsh.idempotency_conflict");
             return prior;
         }
-        if (!original.get("candidateGeneration").equals(store.activeGeneration())) {
+        if (!original.get("candidateGeneration").equals(store.activeRuntimeGeneration())) {
             throw new IllegalStateException("dsh.rollback_generation_changed");
         }
         String previous = original.get("previousGeneration");
@@ -83,7 +112,25 @@ public class DshUpgradeService {
                 previous, expectedRevision, idempotencyKey);
     }
 
-    public Map<String, String> operation(String id) { return store.operation(id); }
+    public Map<String, String> operation(String id) { return publicOperation(store.operation(id), store.activeRuntimeGeneration()); }
+
+    private static boolean terminal(String state) {
+        return "COMPLETED".equals(state) || "FAILED".equals(state) || "INTERRUPTED".equals(state);
+    }
+
+    private static Map<String, String> publicOperation(Map<String, String> operation, String active) {
+        Map<String, String> result = new HashMap<>();
+        for (String field : List.of("id", "kind", "targetVersion", "restoreGeneration", "expectedRevision", "state",
+                "createdAt", "updatedAt", "candidateGeneration", "previousGeneration", "message", "handshakeStatus",
+                "handshakeCheckedAt", "taskStatus", "taskCheckedAt", "homesChecked", "errorCode")) {
+            if (operation.containsKey(field)) result.put(field, operation.get(field));
+        }
+        boolean rollback = "COMPLETED".equals(operation.get("state"))
+                && !operation.getOrDefault("previousGeneration", "").isBlank()
+                && active.equals(operation.get("candidateGeneration"));
+        result.put("rollbackAvailable", Boolean.toString(rollback));
+        return result;
+    }
 
     private Map<String, String> submit(String kind, String version, String restore, String revision, String key) {
         if (MemberFileIsolation.isEnabled()) throw new SecurityException("DSH runtime is unavailable in member file isolation mode");
@@ -134,7 +181,8 @@ public class DshUpgradeService {
                 candidateValues.put("dsh.runtime_version", installation.version());
                 candidateValues.put("dsh.platform", installation.platform());
                 candidateValues.put("dsh.integrity", installation.integrity());
-                candidateValues.put("dsh.profile", "sdk");
+                String profile = installer.profileForVersion(installation.version());
+                candidateValues.put("dsh.profile", profile == null || profile.isBlank() ? "sdk" : profile);
                 candidateValues.put("dsh.cordis_config_path", "");
             }
             transition(op, "CHECKING", "Checking candidate SDK and model task");
@@ -164,13 +212,13 @@ public class DshUpgradeService {
             transition(op, "COMPLETED", "Version and home switched together; old generation retained");
         } catch (Exception error) {
             if (error instanceof InterruptedException) Thread.currentThread().interrupt();
-            if (op.getOrDefault("candidateGeneration", "!").equals(store.activeGeneration())) {
+            if (op.getOrDefault("candidateGeneration", "!").equals(store.activeRuntimeGeneration())) {
                 transition(op, "COMPLETED", "Activation committed; recovered completion record");
                 return;
             }
-            String message = error.getMessage();
-            transition(op, "FAILED", message != null && message.matches("dsh\\.[a-z_]+")
-                    ? message : "Candidate preparation failed; active generation retained");
+            DshManagementErrors.Failure failure = DshManagementErrors.from(error);
+            op.put("errorCode", failure.code());
+            transition(op, "FAILED", failure.message());
         } finally {
             if (gate) store.finishUpgrade(id);
         }

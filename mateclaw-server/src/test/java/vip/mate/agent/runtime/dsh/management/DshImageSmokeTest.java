@@ -46,7 +46,7 @@ class DshImageSmokeTest {
         // Stage only the installer and its actual dependencies; do not start Spring or use a DB.
         Path classes = Files.createDirectories(temp.resolve("classes"));
         for (Class<?> type : List.of(DshPinnedInstaller.class, DshPinnedInstaller.Release.class,
-                DshPinnedInstaller.Installation.class, InstallerMain.class)) {
+                DshPinnedInstaller.Installation.class, DshReleaseCatalog.class, DshReleaseCatalog.Release.class, InstallerMain.class)) {
             String resource = type.getName().replace('.', '/') + ".class";
             Path target = classes.resolve(resource);
             Files.createDirectories(target.getParent());
@@ -72,7 +72,7 @@ class DshImageSmokeTest {
                 Files.copy(input, lock);
             }
         }
-        for (String resource : List.of("mateclaw-sdk.patch.yml", "mateclaw-sdk-launcher.sh")) {
+        for (String resource : List.of("mateclaw-sdk.patch.yml", "mateclaw-sdk-launcher.sh", "release-catalog.json")) {
             try (var input = getClass().getResourceAsStream("/dsh/" + resource)) {
                 assertNotNull(input); Files.copy(input, classes.resolve("dsh/" + resource));
             }

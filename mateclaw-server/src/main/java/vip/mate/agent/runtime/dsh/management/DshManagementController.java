@@ -3,12 +3,24 @@ package vip.mate.agent.runtime.dsh.management;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import vip.mate.agent.runtime.dsh.DshProcessSupervisor;
 import vip.mate.common.result.R;
 import vip.mate.workspace.core.annotation.RequireGlobalAdmin;
 
-import java.util.Map;
+import java.io.IOException;
+import java.util.concurrent.TimeoutException;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Tag(name = "DeepSeek Harness Runtime Management")
@@ -18,12 +30,12 @@ import java.util.UUID;
 public class DshManagementController {
     private final DshManagementService managementService;
     private final DshUpgradeService upgrades;
-    private final vip.mate.agent.runtime.dsh.DshProcessSupervisor processSupervisor;
+    private final DshProcessSupervisor processSupervisor;
 
     public record UpgradeRequest(String targetVersion, String expectedRevision, String idempotencyKey) {}
     public record RollbackRequest(String expectedRevision, String idempotencyKey) {}
+    public record VersionRequest(String version) {}
 
-    @Operation(summary = "Get managed DSH runtime status")
     @GetMapping("/status")
     @RequireGlobalAdmin
     public R<Map<String, Object>> status() {
@@ -33,23 +45,39 @@ public class DshManagementController {
         return R.ok(status);
     }
 
-    @Operation(summary = "Save managed DSH runtime configuration")
     @PutMapping("/config")
     @RequireGlobalAdmin
     public R<Map<String, Object>> saveConfig(@RequestBody Map<String, String> values) {
         return R.ok(managementService.saveConfig(values));
     }
 
-    @Operation(summary = "Install the server-selected DSH artifact")
+    @Operation(summary = "Install or upgrade the selected exact DSH release")
     @PostMapping("/install")
     @RequireGlobalAdmin
-    public R<Map<String, String>> install() {
-        return R.ok(upgrades.upgrade("0.2.0-rc.1", (String) upgrades.status().get("configRevision"), UUID.randomUUID().toString()));
+    public R<Map<String, String>> install(@RequestBody(required = false) UpgradeRequest request) {
+        if (request == null) return R.ok(upgrades.upgrade(upgrades.recommendedVersion(),
+                (String) upgrades.status().get("configRevision"), UUID.randomUUID().toString()));
+        return upgrade(request);
     }
 
-    @PostMapping("/test-task")
+    /** Retain the former Java entry point as well as empty-body HTTP clients. */
+    public R<Map<String, String>> install() { return install(null); }
+
+    @GetMapping("/catalog")
     @RequireGlobalAdmin
-    public R<Map<String, Object>> testTask() { return R.ok(managementService.testTask()); }
+    public R<Map<String, Object>> catalog() {
+        return R.ok(Map.of("catalog", upgrades.releases(), "recommendedVersion", upgrades.recommendedVersion()));
+    }
+
+    @PostMapping("/catalog/versions")
+    @RequireGlobalAdmin
+    public R<DshReleaseCatalog.Release> addVersion(@RequestBody VersionRequest request) throws Exception {
+        return R.ok(upgrades.addVersion(request.version()));
+    }
+
+    @GetMapping("/upgrades")
+    @RequireGlobalAdmin
+    public R<List<Map<String, String>>> history() { return R.ok(upgrades.history()); }
 
     @PostMapping("/upgrades")
     @RequireGlobalAdmin
@@ -67,23 +95,29 @@ public class DshManagementController {
         return R.ok(upgrades.rollback(id, request.expectedRevision(), request.idempotencyKey()));
     }
 
-    @Operation(summary = "Verify DSH runtime configuration")
+    @PostMapping("/test-task")
+    @RequireGlobalAdmin
+    public R<Map<String, Object>> testTask() { return R.ok(managementService.testTask()); }
+
     @PostMapping("/verify")
     @RequireGlobalAdmin
     public R<Map<String, Object>> verify() { return R.ok(managementService.verify()); }
 
-    @Operation(summary = "Test starting the DSH process")
     @PostMapping("/test-connection")
     @RequireGlobalAdmin
     public R<Map<String, Object>> testConnection() { return R.ok(managementService.testConnection()); }
 
-    @Operation(summary = "Enable managed DSH runtime")
     @PostMapping("/enable")
     @RequireGlobalAdmin
     public R<Map<String, Object>> enable() { return R.ok(managementService.enable()); }
 
-    @Operation(summary = "Disable managed DSH runtime")
     @PostMapping("/disable")
     @RequireGlobalAdmin
     public R<Map<String, Object>> disable() { return R.ok(managementService.disable()); }
+    @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class, IOException.class, TimeoutException.class})
+    public ResponseEntity<R<Void>> managementFailure(Exception error) {
+        DshManagementErrors.Failure failure = DshManagementErrors.from(error);
+        return ResponseEntity.status(failure.status()).body(R.fail(failure.status(), failure.message()));
+    }
+
 }

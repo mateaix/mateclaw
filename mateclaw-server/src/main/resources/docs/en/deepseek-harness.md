@@ -9,13 +9,23 @@ DSH is an employee runtime. MateClaw launches the official `dsh --profile sdk` p
 
 ## Requirements and installation
 
-The managed installer requires npm and registry access. **0.2.2-rc.1 requires Node.js 24.9+ (24.x)**; retained older releases accept Node.js 22.x or 24.x. It supports macOS arm64 and Linux x64 candidates. Actual package installation and Java adapter/model checks have passed on macOS arm64 with Node 22.20.0 and npm 11.6.2. Linux x64 remains pending actual verification; Windows/WSL has not been verified.
+The managed installer requires npm and official npm registry access. Node.js requirements come from the selected release metadata; recent candidates require Node.js 24.9+ (24.x). macOS arm64 has been exercised locally; Linux x64 still needs actual verification, and Windows/WSL is unverified.
 
-Use the DSH management console to install the pinned **`0.2.0-rc.1`** target. The reviewed alternative is **`0.1.7-rc.2`**. Installation uses checked-in dependency locks and `npm ci` in a separate candidate directory; it does not resolve a moving `latest` tag or modify global npm packages. All catalog entries are prereleases.
+In **Settings → DSH**, select a server catalog entry or add an official release by exact version. New installations use the server recommendation; existing installations retain their selection without automatic upgrades. The recommendation is curated, rather than a moving upstream `latest` tag. The installer freezes package integrity and the dependency lock before running `npm ci` in an isolated directory. Global npm packages, old releases, and generations are retained.
 
 Run **Verify**, **Test connection**, and **Test task**. These mean different things: configuration checks, an SDK `initialize` handshake, and a real model task requiring the answer `OK`. A successful handshake alone does not establish model access. The wire server version `0.0.1` is not the npm package version; managed provenance records the pinned package separately. An external executable remains unverified unless independently checked.
 
 The Docker runtime image pins Node.js 24.22.2 and includes bubblewrap for Linux sandbox execution. Rebuild or pull the updated image before installing managed DSH packages; updating the application JAR alone does not update container dependencies. Host installations must supply their own runtime dependencies.
+
+## Management and health (phase one)
+
+Installation and upgrades share one entry point. Save configuration before installing, adding a version, or rolling back. Forms stay locked during an operation. Polling preserves unsaved model settings, while activation refreshes executable, home, patch, and other runtime-owned fields. Paths and patches are grouped under advanced settings.
+
+Health distinguishes `INSTALLED_UNCHECKED`, `SDK_CONNECTED`, and `MODEL_VERIFIED`. Enabled status is separate: an executable alone does not prove model access. Check results belong to a configuration revision and need refreshing after changes; use **Save and check**.
+
+Server-side upgrade history survives page refreshes and includes progress and safe failure reasons. Saving ordinary model settings preserves valid rollback availability. Manually replacing runtime identity requires a new version confirmation. Rollback restores retained runtime settings and the DSH home snapshot, rather than workspace files.
+
+Dynamic versions still depend on SDK protocol compatibility. Unreviewed lifecycle scripts are rejected. Docker mode requires matching immutable images for both target and rollback versions; the UI does not build images automatically.
 
 ## SDK configuration
 
@@ -52,6 +62,8 @@ DSH uses its profile-managed tools and does not provide MateClaw host approval i
 Each MateClaw turn uses a fresh SDK session ID. MateClaw replays bounded completed user/assistant text history; this is not restoration of DSH tool state. Do not reuse an existing persisted SDK ID as a fresh session. Completion is based on the SDK terminal event, not merely on an enqueue receipt or idle status.
 
 The admin API is under `/api/v1/admin/dsh`: `GET /status`, `POST /verify`, `/test-connection`, `/test-task`, `/upgrades`, and `GET /upgrades/{id}`. Upgrade requests carry an exact `targetVersion`, the current `expectedRevision`, and an `idempotencyKey`; rollback is `POST /upgrades/{id}/rollback` with revision and idempotency key. Poll the operation record for results. Logs and status must not expose credentials.
+
+Phase one adds `GET /catalog`, `POST /catalog/versions` (`{version}`), `GET /upgrades`, and unified `POST /install`. Installation accepts the same exact target, revision, and idempotency fields as upgrades. Legacy bodyless installation requests and `POST /upgrades` remain supported. Registering a release only updates the catalog; it does not activate it.
 
 ## Recovering an orphaned runtime
 

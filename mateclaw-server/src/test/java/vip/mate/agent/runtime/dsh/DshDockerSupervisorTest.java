@@ -3,9 +3,16 @@ package vip.mate.agent.runtime.dsh;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import java.nio.file.*;
-import java.util.*;
-import static org.junit.jupiter.api.Assertions.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.HexFormat;
+import java.security.MessageDigest;
+import java.util.Map;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DshDockerSupervisorTest {
     @TempDir Path root;
@@ -66,6 +73,20 @@ class DshDockerSupervisorTest {
         Path launcher=Files.writeString(bin.resolve("dsh"), "#!/bin/sh\nexit 99\n"); launcher.toFile().setExecutable(true);
         var launch=new DshLaunchSpec(List.of(launcher.toString(),"--profile","sdk"),root.resolve("homes/w/a"),root);
         var error=assertThrows(Exception.class,()->new DshProcessSupervisor("docker","/missing/docker","{\"0.2.2-rc.1\":\"runtime:latest\"}",new ObjectMapper()).start(launch,Map.of()));
+        assertEquals("DSH_DOCKER_IMMUTABLE_IMAGE_REQUIRED", error.getMessage());
+    }
+
+    @Test void dynamicManagedRuntimeUsesInstalledFrozenLockForProvenance() throws Exception {
+        Path pkg=Files.createDirectories(root.resolve("dynamic/node_modules/@deepseek-ai/dsh"));
+        Files.writeString(pkg.resolve("package.json"), "{\"name\":\"@deepseek-ai/dsh\",\"version\":\"1.2.3\"}");
+        Path prefix=root.resolve("dynamic");
+        Files.writeString(prefix.resolve("package-lock.json"), "{\"packages\":{\"node_modules/@deepseek-ai/dsh\":{\"version\":\"1.2.3\"}}}");
+        Path bin=Files.createDirectories(prefix.resolve("bin"));
+        Path launcher=Files.writeString(bin.resolve("dsh"), "#!/bin/sh\nexit 99\n"); launcher.toFile().setExecutable(true);
+        assertEquals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(prefix.resolve("package-lock.json")))),
+                DshProcessSupervisor.installedLockHash(launcher.toString(), "1.2.3"));
+        var launch=new DshLaunchSpec(List.of(launcher.toString(),"--profile","sdk"),root.resolve("homes/w/a"),root);
+        var error=assertThrows(Exception.class,()->new DshProcessSupervisor("docker","/missing/docker","{\"1.2.3\":\"runtime:latest\"}",new ObjectMapper()).start(launch,Map.of()));
         assertEquals("DSH_DOCKER_IMMUTABLE_IMAGE_REQUIRED", error.getMessage());
     }
 

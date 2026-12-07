@@ -1,14 +1,21 @@
 package vip.mate.agent.runtime.dsh;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.security.auth.module.UnixSystem;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import vip.mate.agent.runtime.dsh.management.DshPinnedInstaller;
-import java.io.*;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /** Optional native Docker PID boundary. No shell commands or weak-path fallback. */
@@ -42,7 +49,7 @@ public class DshProcessSupervisor {
         String labelsText=command(prefix,List.of("image","inspect","--format","{{json .Config.Labels}}",image),Map.of());
         var labels=mapper.readTree(labelsText);
         if (!version.equals(labels.path("vip.mateclaw.dsh.version").asText())
-                || !lockHash(version).equals(labels.path("vip.mateclaw.dsh.lock-sha256").asText()))
+                || !installedLockHash(launch.command().getFirst(), version).equals(labels.path("vip.mateclaw.dsh.lock-sha256").asText()))
             throw new IOException("DSH_DOCKER_IMAGE_PROVENANCE_MISMATCH");
         // Reuse all existing home/symlink validation before creating a container.
         Map<String,String> sdkEnvironment=new HashMap<>(launch.processBuilder(environment).environment());
@@ -106,6 +113,22 @@ public class DshProcessSupervisor {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input.readAllBytes()));
         }
     }
+    private static Path managedPrefix(Path executable) throws IOException {
+        Path path = executable.toRealPath().getParent();
+        for (int i = 0; i < 5 && path != null; i++, path = path.getParent()) {
+            if (Files.isRegularFile(path.resolve("package-lock.json"))) return path;
+        }
+        return null;
+    }
+
+    static String installedLockHash(String executable, String version) throws Exception {
+        Path prefix = managedPrefix(Path.of(executable));
+        if (prefix == null) return lockHash(version);
+        Path lock = prefix.resolve("package-lock.json");
+        if (Files.isSymbolicLink(lock) || Files.size(lock) > 16 * 1024 * 1024) throw new IOException("DSH_DOCKER_LOCK_INVALID");
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(lock)));
+    }
+
     private String managedVersion(String executable) throws Exception {
         Path path=Path.of(executable).toRealPath().getParent();
         for(int i=0;i<4 && path!=null;i++,path=path.getParent()) {
@@ -113,7 +136,16 @@ public class DshProcessSupervisor {
                 if(!Files.isRegularFile(file))continue;
                 var value=mapper.readTree(file.toFile());
                 if("@deepseek-ai/dsh".equals(value.path("name").asText())) {
-                    String version=value.path("version").asText();DshPinnedInstaller.release(version);return version;
+                    String version=value.path("version").asText();
+                    // New releases carry a frozen lock beside their managed prefix.
+                    Path prefix = managedPrefix(Path.of(executable));
+                    if (prefix == null) DshPinnedInstaller.release(version);
+                    else {
+                        var sdk = mapper.readTree(prefix.resolve("package-lock.json").toFile())
+                                .path("packages").path("node_modules/@deepseek-ai/dsh");
+                        if (!version.equals(sdk.path("version").asText())) throw new IOException("DSH_DOCKER_LOCK_VERSION_MISMATCH");
+                    }
+                    return version;
                 }
             }
         }
@@ -126,7 +158,7 @@ public class DshProcessSupervisor {
         return List.of(docker,"--host",endpoint);
     }
     private static String hostIdentity() throws IOException {
-        try {var unix=new com.sun.security.auth.module.UnixSystem();return unix.getUid()+":"+unix.getGid();}
+        try {var unix=new UnixSystem();return unix.getUid()+":"+unix.getGid();}
         catch(Throwable unsupported){throw new IOException("DSH_DOCKER_HOST_PLATFORM_UNSUPPORTED");}
     }
     private static void mount(List<String> args,Path path,boolean readOnly) throws IOException {

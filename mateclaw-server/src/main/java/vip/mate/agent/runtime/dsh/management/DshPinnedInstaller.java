@@ -3,6 +3,7 @@ package vip.mate.agent.runtime.dsh.management;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
 
 import java.io.IOException;
@@ -12,6 +13,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
@@ -22,30 +25,35 @@ import java.util.concurrent.TimeUnit;
 public class DshPinnedInstaller {
     public record Release(String version, String channel, String integrity) {}
     public record Installation(String version, String platform, String executablePath, String integrity) {}
-    private static final Map<String, Release> CATALOG = Map.of(
-            "0.2.3-alpha.4", new Release("0.2.3-alpha.4", "alpha",
-                    "sha512-3kGUvztI16kWRm0ThLscWnwH5fPRJeN2I0Ajue+hiTBZPNttctUuW64nP3NpHPELADD8OZG86e6qiyBvKkoIlA=="),
-            "0.2.3-alpha.2", new Release("0.2.3-alpha.2", "alpha",
-                    "sha512-mi5hq96nk5x6HPU6gkcHSUZEKs0/xoyd8MV7GCTDpULYlcJVIUkfn5JiNv+UAMaV22VO4VQwbLWnjkFBV5b/ig=="),
-            "0.2.2-rc.5", new Release("0.2.2-rc.5", "candidate",
-                    "sha512-cNbp12tLYLUTXaVli7zwwMjzmmEVCD1PRldg4oKtXM4+lFYckcaliMS2PU/FoThB4iAN/fKOSID0nrtRZU4Gjw=="),
-            "0.2.2-rc.1", new Release("0.2.2-rc.1", "candidate",
-                    "sha512-ijR9UEVYkG15Q/Q79JzvzLBzQOQfc63VLr9n6flpwHPhr5IKn2UxthnSoto/P9l7qGd7pPvI1Ra6TW7LH3oKpg=="),
-            "0.2.1-rc.2", new Release("0.2.1-rc.2", "candidate",
-                    "sha512-tvY+yhfKRifthbqPe/OK0AYxM5ZkvqfYq/jMYgJcEUxiRRL1Vwra3Ti5TB6AXgSWQdiPHYh/Vp6SJa9yHwMNuw=="),
-            "0.2.0-rc.1", new Release("0.2.0-rc.1", "next",
-                    "sha512-F6hKNVoGgBDIzSiyRaIlobq4UD6cwxUjh+nwXqcDmufDh87TE1izsYzs8L5cZNpF2JmPnFM1mXRNnRJ0cs43ng=="),
-            "0.1.7-rc.2", new Release("0.1.7-rc.2", "latest",
-                    "sha512-SQFhriLvza8GnFApnC5/32AgpcyKxrWnYXhvwDOLJdgWpkCX2EexyR9c8kCkMITJXnFLEN3Qb2CEh0W36vkLyw=="));
     private final ObjectMapper mapper;
-    public DshPinnedInstaller(ObjectMapper mapper) { this.mapper = mapper; }
+    private final DshReleaseCatalog catalog;
+
+    @Autowired
+    public DshPinnedInstaller(ObjectMapper mapper, DshReleaseCatalog catalog) {
+        this.mapper = mapper;
+        this.catalog = catalog;
+    }
+
+    public DshPinnedInstaller(ObjectMapper mapper) {
+        this(mapper, new DshReleaseCatalog(System.getProperty("user.home") + "/.mateclaw/runtimes/deepseek-harness", mapper));
+    }
 
     public static Release release(String version) {
-        Release release = CATALOG.get(version);
-        if (release == null) throw new IllegalArgumentException("dsh.unsupported_version: select an exact catalog version");
-        return release;
+        return DshReleaseCatalog.bootstrapReleases().stream().filter(value -> value.version().equals(version))
+                .map(value -> new Release(value.version(), value.channel(), value.integrity())).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("dsh.unsupported_version: select an exact catalog version"));
     }
-    public static List<Release> catalog() { return List.of(release("0.2.0-rc.1"), release("0.2.2-rc.5"), release("0.2.3-alpha.4"), release("0.2.3-alpha.2"), release("0.2.2-rc.1"), release("0.2.1-rc.2"), release("0.1.7-rc.2")); }
+
+    public static List<Release> catalog() {
+        return DshReleaseCatalog.bootstrapReleases().stream()
+                .map(value -> new Release(value.version(), value.channel(), value.integrity())).toList();
+    }
+
+    public List<DshReleaseCatalog.Release> releases() { return catalog.releases(); }
+    public String recommendedVersion() { return catalog.recommendedVersion(); }
+    public DshReleaseCatalog.Release addVersion(String version) throws Exception { return catalog.addVersion(version); }
+    public void validateTarget(String version) { catalog.release(version); }
+    public String profileForVersion(String version) { return catalog.release(version).profile(); }
 
     public static String platform(String os, String arch) {
         if (os.toLowerCase().contains("linux") && (arch.equals("amd64") || arch.equals("x86_64"))) return "linux-x64";
@@ -54,26 +62,25 @@ public class DshPinnedInstaller {
     }
 
     public Installation install(String version, Path prefix) throws Exception {
-        Release release = release(version);
+        DshReleaseCatalog.Release release = catalog.release(version);
         String platform = platform(System.getProperty("os.name"), System.getProperty("os.arch"));
         if (Files.exists(prefix)) throw new IllegalArgumentException("dsh.candidate_directory_exists");
+        Path frozenLock = catalog.prepare(version);
         Files.createDirectories(prefix);
         Path log = prefix.resolve("install.log");
-        String nodeVersion = execute(List.of("node", "--version"), prefix, log, Duration.ofSeconds(10)).trim();
-        requireNodeVersion(version, nodeVersion);
-        // npm ci verifies every tarball against the reviewed lock before lifecycle execution.
-        try (var input = new ClassPathResource("dsh/locks/" + version + ".json").getInputStream()) {
-            Files.copy(input, prefix.resolve("package-lock.json"));
-        }
+        // Resolution finished with scripts disabled; only the frozen graph reaches npm ci.
+        Files.copy(frozenLock, prefix.resolve("package-lock.json"));
         JsonNode trusted = mapper.readTree(prefix.resolve("package-lock.json").toFile());
         if (!release.integrity().equals(trusted.path("packages").path("node_modules/@deepseek-ai/dsh").path("integrity").asText())) {
             throw new IllegalStateException("dsh.catalog_integrity_mismatch");
         }
-        mapper.writeValue(prefix.resolve("package.json").toFile(), Map.of("name", "mateclaw-dsh-runtime",
-                "version", "1.0.0", "private", true, "dependencies", Map.of("@deepseek-ai/dsh", version),
-                "allowScripts", installScripts(trusted.path("packages"))));
+        Map<String, Object> manifest = new HashMap<>(DshReleaseCatalog.manifest(release));
+        manifest.put("allowScripts", installScripts(trusted.path("packages")));
+        mapper.writeValue(prefix.resolve("package.json").toFile(), manifest);
         execute(List.of("npm", "ci", "--prefix", prefix.toString(), "--registry=https://registry.npmjs.org",
-                "--no-audit", "--no-fund"), prefix, log, Duration.ofMinutes(5));
+                "--engine-strict", "--no-audit", "--no-fund"), prefix, log, Duration.ofMinutes(5));
+        if (!Arrays.equals(Files.readAllBytes(frozenLock), Files.readAllBytes(prefix.resolve("package-lock.json"))))
+            throw new IllegalStateException("dsh.frozen_lock_changed");
         JsonNode lock = mapper.readTree(prefix.resolve("package-lock.json").toFile());
         JsonNode installed = lock.path("packages").path("node_modules/@deepseek-ai/dsh");
         if (!version.equals(installed.path("version").asText()) || !release.integrity().equals(installed.path("integrity").asText())) {
@@ -83,7 +90,7 @@ public class DshPinnedInstaller {
         if (!Files.isExecutable(executable)) throw new IllegalStateException("dsh.executable_missing");
         JsonNode packageJson = mapper.readTree(prefix.resolve("node_modules/@deepseek-ai/dsh/package.json").toFile());
         if (!version.equals(packageJson.path("version").asText())) throw new IllegalStateException("dsh.package_version_mismatch");
-        return new Installation(version, platform, managedExecutable(prefix, version).toString(), release.integrity());
+        return new Installation(version, platform, managedExecutable(prefix, release.managedPatch()).toString(), release.integrity());
     }
 
     /** npm's script policy is scoped to packages with scripts in the reviewed lock. */
@@ -99,31 +106,40 @@ public class DshPinnedInstaller {
         return scripts;
     }
 
-    /** Only reviewed LTS majors; newer upstream engines do not certify untested majors. */
+    /** Legacy bootstrap validation derives its vetted LTS ranges from the resource catalog. */
     static void requireNodeVersion(String version, String node) {
-        Release release = release(version);
-        var match = Pattern.compile("v(22|24)\\.([0-9]+)\\.([0-9]+)").matcher(node);
-        boolean valid = match.matches();
-        if (valid && usesManagedPatch(version)) {
-            valid = "24".equals(match.group(1)) && Long.parseLong(match.group(2)) >= 9;
+        var descriptor = bootstrapRelease(version);
+        var match = Pattern.compile("v([0-9]+)\\.([0-9]+)\\.([0-9]+)").matcher(node);
+        boolean valid = false;
+        if (match.matches()) {
+            for (String range : descriptor.nodeRange().split(" \\|\\| ")) {
+                var minimum = Pattern.compile("\\^([0-9]+)\\.([0-9]+)\\.([0-9]+)").matcher(range);
+                if (minimum.matches() && match.group(1).equals(minimum.group(1))) {
+                    long minor = Long.parseLong(match.group(2));
+                    long patch = Long.parseLong(match.group(3));
+                    valid |= minor > Long.parseLong(minimum.group(2))
+                            || minor == Long.parseLong(minimum.group(2)) && patch >= Long.parseLong(minimum.group(3));
+                }
+            }
         }
-        if (valid && "alpha".equals(release.channel())) {
-            long minor = Long.parseLong(match.group(2));
-            valid = minor > 22 || minor == 22 && Long.parseLong(match.group(3)) >= 3;
-        }
-        if (!valid) throw new IllegalStateException("dsh.node_version_unverified: " + version
-                + ("alpha".equals(release.channel()) ? " requires Node.js 24.22.3+ (24.x)"
-                : usesManagedPatch(version) ? " requires Node.js 24.9+ (24.x)" : " requires Node.js 22.x or 24.x"));
+        if (!valid) throw new IllegalStateException("dsh.node_version_unverified: " + version + " requires Node.js " + descriptor.nodeRange());
     }
 
-    static boolean usesManagedPatch(String version) {
-        return List.of("0.2.2-rc.1", "0.2.2-rc.5", "0.2.3-alpha.2", "0.2.3-alpha.4").contains(version);
+    private static DshReleaseCatalog.Release bootstrapRelease(String version) {
+        return DshReleaseCatalog.bootstrapReleases().stream().filter(value -> value.version().equals(version)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("dsh.unsupported_version"));
     }
+
+    static boolean usesManagedPatch(String version) { return bootstrapRelease(version).managedPatch(); }
 
     /** Keep the package untouched; a generation-owned launcher supplies reviewed defaults. */
     static Path managedExecutable(Path prefix, String version) throws IOException {
+        return managedExecutable(prefix, usesManagedPatch(version));
+    }
+
+    static Path managedExecutable(Path prefix, boolean managedPatch) throws IOException {
         Path upstream = prefix.resolve("node_modules/.bin/dsh");
-        if (!usesManagedPatch(version)) return upstream;
+        if (!managedPatch) return upstream;
         try (var input = new ClassPathResource("dsh/mateclaw-sdk.patch.yml").getInputStream()) {
             Files.copy(input, prefix.resolve("mateclaw-sdk.patch.yml"));
         }
@@ -135,7 +151,7 @@ public class DshPinnedInstaller {
         return executable;
     }
 
-    private static String execute(List<String> argv, Path cwd, Path log, Duration timeout) throws Exception {
+    static String execute(List<String> argv, Path cwd, Path log, Duration timeout) throws Exception {
         ProcessBuilder builder = new ProcessBuilder(argv).directory(cwd.toFile()).redirectErrorStream(true)
                 .redirectOutput(log.toFile());
         Process process = builder.start();

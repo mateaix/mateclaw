@@ -18,6 +18,10 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.List;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -25,6 +29,7 @@ import java.util.concurrent.locks.ReentrantLock;
 /** Durable generation selection and process-shared admission for local runtimes. */
 @Component
 public class DshGenerationStore {
+    private static final String RUNTIME_GENERATION = "dsh.runtime_generation";
     private static final ConcurrentHashMap<Path, ReentrantLock> LOCKS = new ConcurrentHashMap<>();
     private static final TypeReference<Map<String, String>> VALUES = new TypeReference<>() {};
     private final Path root;
@@ -43,6 +48,7 @@ public class DshGenerationStore {
 
     public String revision() { return locked(() -> pointer().getOrDefault("revision", "0")); }
     public String activeGeneration() { return locked(() -> pointer().getOrDefault("generation", "")); }
+    public String activeRuntimeGeneration() { return locked(() -> runtimeGeneration(pointer())); }
     public Map<String, String> activeValues() {
         return locked(() -> readGeneration(pointer().getOrDefault("generation", "")));
     }
@@ -62,8 +68,16 @@ public class DshGenerationStore {
             Map<String, String> active = pointer();
             if (expectedRevision != null && !active.getOrDefault("revision", "0").equals(expectedRevision))
                 throw new IllegalStateException("dsh.stale_configuration");
-            Map<String, String> merged = readGeneration(active.getOrDefault("generation", ""));
+            String generation = active.getOrDefault("generation", "");
+            Map<String, String> previous = readGeneration(generation);
+            Map<String, String> merged = new HashMap<>(previous);
             merged.putAll(values);
+            boolean sameRuntime = List.of("dsh.executable_path", "dsh.home_root", "dsh.runtime_version", "dsh.integrity",
+                    "dsh.platform", "dsh.profile", "dsh.patch_paths", "dsh.cordis_config_path").stream()
+                    .allMatch(key -> Objects.equals(previous.get(key), merged.get(key)));
+            if (sameRuntime && !generation.isBlank())
+                merged.put(RUNTIME_GENERATION, previous.getOrDefault(RUNTIME_GENERATION, generation));
+            else merged.remove(RUNTIME_GENERATION);
             writeGeneration("config-" + UUID.randomUUID(), merged);
             return null;
         });
@@ -115,7 +129,9 @@ public class DshGenerationStore {
         locked(() -> {
             requireGate(operationId);
             requireDrained();
-            writeGeneration(generation, values);
+            Map<String, String> runtimeValues = new HashMap<>(values);
+            runtimeValues.put(RUNTIME_GENERATION, generation);
+            writeGeneration(generation, runtimeValues);
             return null;
         });
     }
@@ -158,6 +174,9 @@ public class DshGenerationStore {
         return locked(() -> {
             Path file = directory("operations").resolve(id + ".json");
             if (Files.exists(file)) return false;
+            if (operation.containsKey("expectedRevision")
+                    && !pointer().getOrDefault("revision", "0").equals(operation.get("expectedRevision")))
+                throw new IllegalStateException("dsh.stale_configuration");
             write(file, operation);
             return true;
         });
@@ -171,18 +190,37 @@ public class DshGenerationStore {
     /** Reconciles interrupted operations from the durable activation pointer. */
     public Map<String, String> operation(String id) {
         safeId(id);
+        return locked(() -> reconcileOperation(id));
+    }
+
+    /** History is read from disk so a new browser or JVM can recover the same operations. */
+    public List<Map<String, String>> operations() {
         return locked(() -> {
-            Map<String, String> op = read(directory("operations").resolve(id + ".json"));
-            if (op.isEmpty()) throw new IllegalArgumentException("dsh.operation_missing");
-            boolean committedPointer = op.getOrDefault("candidateGeneration", "!").equals(pointer().get("generation"));
-            if ((!isOwnerAlive(op) || committedPointer) && !isTerminal(op.get("state"))) {
-                boolean committed = op.getOrDefault("candidateGeneration", "!").equals(pointer().get("generation"));
-                op.put("state", committed ? "COMPLETED" : "INTERRUPTED");
-                op.put("message", committed ? "Activation committed before restart" : "Upgrade interrupted; active generation retained");
-                write(directory("operations").resolve(id + ".json"), op);
+            List<Map<String, String>> result = new ArrayList<>();
+            try (var files = Files.list(directory("operations"))) {
+                for (Path file : files.filter(path -> path.getFileName().toString().endsWith(".json")).toList()) {
+                    String name = file.getFileName().toString();
+                    String id = name.substring(0, name.length() - 5);
+                    safeId(id);
+                    result.add(reconcileOperation(id));
+                }
             }
-            return op;
+            result.sort(Comparator.<Map<String, String>, String>comparing(value -> value.getOrDefault("createdAt", ""))
+                    .reversed().thenComparing(value -> value.getOrDefault("id", "")));
+            return List.copyOf(result);
         });
+    }
+
+    private Map<String, String> reconcileOperation(String id) throws IOException {
+        Map<String, String> op = read(directory("operations").resolve(id + ".json"));
+        if (op.isEmpty()) throw new IllegalArgumentException("dsh.operation_missing");
+        boolean committedPointer = op.getOrDefault("candidateGeneration", "!").equals(runtimeGeneration(pointer()));
+        if ((!isOwnerAlive(op) || committedPointer) && !isTerminal(op.get("state"))) {
+            op.put("state", committedPointer ? "COMPLETED" : "INTERRUPTED");
+            op.put("message", committedPointer ? "Activation committed before restart" : "Upgrade interrupted; active generation retained");
+            write(directory("operations").resolve(id + ".json"), op);
+        }
+        return op;
     }
 
     public static Map<String, String> owner() {
@@ -207,6 +245,12 @@ public class DshGenerationStore {
         stored.replaceAll((key, value) -> value == null ? "" : value);
         stored.computeIfPresent("dsh.api_key", (key, value) -> crypto.encrypt(value));
         write(directory("generations").resolve(id + ".json"), stored);
+    }
+
+    private String runtimeGeneration(Map<String, String> active) throws IOException {
+        String generation = active.getOrDefault("generation", "");
+        if (generation.isBlank()) return "";
+        return readGeneration(generation).getOrDefault(RUNTIME_GENERATION, generation);
     }
 
     private Map<String, String> readGeneration(String id) throws IOException {
@@ -235,7 +279,7 @@ public class DshGenerationStore {
         if (gate.isEmpty()) return;
         String operation = gate.get("operation");
         Map<String, String> journalState = operation == null ? Map.of() : read(directory("operations").resolve(operation + ".json"));
-        boolean committed = journalState.getOrDefault("candidateGeneration", "!").equals(pointer().get("generation"));
+        boolean committed = journalState.getOrDefault("candidateGeneration", "!").equals(runtimeGeneration(pointer()));
         if (isOwnerAlive(gate) && !committed && !isTerminal(journalState.get("state"))) {
             throw new IllegalStateException("dsh.upgrade_in_progress");
         }
@@ -243,7 +287,7 @@ public class DshGenerationStore {
             Path journal = directory("operations").resolve(operation + ".json");
             Map<String, String> op = read(journal);
             if (!op.isEmpty() && !isTerminal(op.get("state"))) {
-                boolean wasCommitted = op.getOrDefault("candidateGeneration", "!").equals(pointer().get("generation"));
+                boolean wasCommitted = op.getOrDefault("candidateGeneration", "!").equals(runtimeGeneration(pointer()));
                 op.put("state", wasCommitted ? "COMPLETED" : "INTERRUPTED");
                 op.put("message", wasCommitted ? "Recovered committed activation" : "Interrupted before activation");
                 write(journal, op);
