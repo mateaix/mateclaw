@@ -83,6 +83,17 @@ public class DshReleaseCatalog {
         } catch (IOException error) { throw new IllegalStateException("dsh.catalog_unavailable", error); }
     }
 
+    /** Metadata lookup for preflight never initializes or repairs the on-disk catalog. */
+    public synchronized Release readOnlyRelease(String version) {
+        exactVersion(version);
+        try {
+            if (Files.isSymbolicLink(root)) throw new IOException("dsh.catalog_symlink");
+            if (Files.exists(descriptor(version))) return readRelease(version);
+            return bootstrapReleases().stream().filter(release -> release.version().equals(version)).findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("dsh.unsupported_version"));
+        } catch (IOException error) { throw new IllegalStateException("dsh.catalog_unavailable", error); }
+    }
+
     public synchronized Release release(String version) {
         exactVersion(version);
         try {

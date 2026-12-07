@@ -40,6 +40,18 @@ class DshManagementControllerPhaseOneTest {
     }
 
     @Test
+    void diagnosesSelectedVersionWithoutStartingAnUpgrade() throws Exception {
+        when(upgrades.diagnostics("0.2.2-rc.5")).thenReturn(new DshInstallDiagnostics.Report(
+                "0.2.2-rc.5", "2026-12-06T00:00:00Z", false,
+                List.of(new DshInstallDiagnostics.Check("node", "FAIL", "dsh.node_missing", "", "^24.9.0", "Node missing", "Install Node"))));
+        mvc.perform(post("/api/v1/admin/dsh/diagnostics").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetVersion\":\"0.2.2-rc.5\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.ready").value(false))
+                .andExpect(jsonPath("$.data.checks[0].code").value("dsh.node_missing"));
+        verify(upgrades).diagnostics("0.2.2-rc.5");
+    }
+
+    @Test
     void emptyLegacyInstallUsesServerRecommendationAndExplicitInstallUsesChosenVersion() throws Exception {
         mvc.perform(post("/api/v1/admin/dsh/install")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.targetVersion").value("0.2.2-rc.5"));

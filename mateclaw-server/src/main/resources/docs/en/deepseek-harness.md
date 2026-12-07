@@ -27,6 +27,16 @@ Server-side upgrade history survives page refreshes and includes progress and sa
 
 Dynamic versions still depend on SDK protocol compatibility. Unreviewed lifecycle scripts are rejected. Docker mode requires matching immutable images for both target and rollback versions; the UI does not build images automatically.
 
+## Installation diagnostics and progress (phase two)
+
+Select a target release and run **Pre-install diagnostics**. Installation repeats the check. Diagnostics use the backend PATH to inspect Node.js, npm, supported platform, installation directory permissions, and usable disk space. npm 11.16.0 or newer is required for the managed dependency `allowScripts` policy; the selected release supplies its Node.js range. Restart the backend after changing Node/npm so its PATH is updated.
+
+Diagnostics do not install software or call a model. Unsupported version expressions remain unknown and block managed installation. Disk space is an estimate rather than a reservation; low space produces a warning. Local checks do not prove npm registry connectivity or model access. Older servers without the diagnostics route retain their original installation checks, with an explicit UI notice.
+
+Durable operation records expose environment checks, dependency resolution, dependency installation, and artifact verification with stage timestamps. Safe failure guidance distinguishes missing tools, incompatible versions, directory permissions, timeouts, integrity failures, and candidate model failures. Raw npm logs and secrets are not returned. Repair the environment, rerun diagnostics, and submit a new installation. Historical releases and rollback remain available.
+
+The new admin route is `POST /api/v1/admin/dsh/diagnostics` with `{targetVersion}`. It returns the selected version, check time, `ready`, and individual checks. The installer repeats prerequisites before preparing the candidate.
+
 ## SDK configuration
 
 Use the managed executable returned by installation (`bin/dsh` for 0.2.2-rc.1), or an independently verified absolute SDK executable path, profile `sdk`, an existing working directory, and a dedicated home root. Optional patch paths are an ordered JSON array of absolute files. MateClaw assigns a separate `DSH_HOME` for each workspace/employee pair and launches arguments directly, without a shell.

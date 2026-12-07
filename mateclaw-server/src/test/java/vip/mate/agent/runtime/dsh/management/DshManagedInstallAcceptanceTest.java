@@ -10,6 +10,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Comparator;
+import java.util.ArrayList;
+import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
@@ -21,7 +23,13 @@ class DshManagedInstallAcceptanceTest {
     void exactManagedCandidateInstallsAndInitializesWithItsPolicyPatch(String version) throws Exception {
         var json = new ObjectMapper();
         Path prefix = Path.of(System.getenv("MATECLAW_DSH_INSTALL_ACCEPTANCE_PREFIX")).toAbsolutePath().resolve(version);
-        var installed = new DshPinnedInstaller(json, new DshReleaseCatalog(prefix.getParent().toString(), json)).install(version, prefix);
+        var installer = new DshPinnedInstaller(json, new DshReleaseCatalog(prefix.getParent().toString(), json));
+        List<String> stages = new ArrayList<>();
+        DshPinnedInstaller.Installation installed;
+        try (var scope = installer.trackProgress(stages::add)) {
+            installed = installer.install(version, prefix);
+        }
+        assertEquals(List.of("DIAGNOSING", "RESOLVING", "INSTALLING", "VERIFYING"), stages);
         assertEquals(version, installed.version());
         assertEquals(prefix.resolve(DshPinnedInstaller.usesManagedPatch(version) ? "bin/dsh" : "node_modules/.bin/dsh").toString(), installed.executablePath());
         Path home = Files.createTempDirectory("dsh-022-install-home");

@@ -41,6 +41,7 @@
         <label>目标版本 <select v-model="targetVersion" :disabled="busy || runtimeLocked"><option v-for="release in status.catalog || []" :key="release.version" :value="release.version">{{ release.version }} · {{ release.channel === 'alpha' ? '实验预览' : release.version.includes('-') ? '预发布' : '正式版' }}</option></select></label>
         <div class="actions"><input v-model="exactVersion" aria-label="添加精确版本" placeholder="精确版本，例如 0.2.3-alpha.4" /><button class="btn-secondary" :disabled="busy || runtimeLocked || dirty || !exactVersion.trim()" @click="addVersion">添加版本</button></div><p v-if="selectedRelease" class="muted-note">Node.js：{{ selectedRelease.nodeRange || '由服务端检测' }} · {{ selectedRelease.version === status.recommendedVersion ? '推荐版本' : '显式选择版本' }} · 来源：{{ selectedRelease.source || '服务端可信清单' }}</p><p class="muted-note">当前版本：{{ status.activeVersion || '未知 / 外部安装' }}。候选版本需完成本机检测，不代表已通过所有平台验证。</p>
         <div class="actions">
+          <button class="btn-secondary" :disabled="busy || runtimeLocked || dirty || !targetVersion" @click="diagnose">安装前诊断</button>
           <button class="btn-secondary" :disabled="busy || runtimeLocked || dirty || !targetVersion" @click="install">安装 / 升级所选版本</button>
           <button class="btn-secondary" :disabled="busy || runtimeLocked || dirty || !status.installed" @click="testConnection">测试 SDK 握手</button>
           <button class="btn-secondary" :disabled="busy || runtimeLocked || dirty || !status.installed" @click="testTask">测试真实模型</button>
@@ -48,8 +49,14 @@
           <button v-else class="btn-primary" :disabled="busy || dirty || !canEnable" @click="enable">启用 DSH</button>
         </div>
         <p class="muted-note">安装前会检测本机平台、Node.js 与版本完整性；真实模型测试会调用已配置的模型。</p>
+        <div v-if="diagnostics" class="muted-note" role="status">
+          <strong>安装前诊断 · {{ diagnostics.targetVersion }} · {{ diagnostics.ready ? '可安装' : '请先修复或确认以下问题' }}</strong>
+          <p>检查时间：{{ diagnostics.checkedAt || '未知' }}</p>
+          <div v-for="check in diagnostics.checks" :key="check.id"><strong>{{ diagnosticName(check.id) }}：{{ diagnosticStatus(check.status) }}</strong><p v-if="check.actual">当前：{{ check.actual }}</p><p v-if="check.required">要求：{{ check.required }}</p><p>{{ diagnosticGuidance(check) }}</p></div>
+        </div>
+        <p v-if="diagnosticsLegacy" class="muted-note">当前服务端不支持安装前诊断；安装时将使用旧版检查。</p>
         <div v-if="operation.id" class="muted-note" role="status">
-          <strong>{{ phaseLabel(operation.state) }}</strong> · {{ operationMessage(operation) }}
+          <strong>{{ phaseLabel(operation.state) }}</strong><span v-if="operation.installStage"> · {{ installStageLabel(operation.installStage) }}</span><span v-if="operation.installStageUpdatedAt || operation.updatedAt"> · 更新时间：{{ operation.installStageUpdatedAt || operation.updatedAt }}</span> · {{ operationMessage(operation) }}
           <p v-if="operation.homesChecked">已检查 {{ operation.homesChecked }} 个数据目录 · SDK {{ operation.handshakeStatus }} · 模型 {{ operation.taskStatus }}</p>
           <button v-if="canRollback(operation)" class="btn-secondary" :disabled="busy || runtimeLocked || dirty" @click="rollback(operation.id)">回滚版本和数据</button>
         </div>
@@ -67,7 +74,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { dshApi } from '@/api'
 import { mcToast } from '@/composables/useMcToast'
 import {
@@ -86,6 +93,12 @@ type Operation = Record<string, string>
 const status = reactive<DshStatus>({ state: 'NOT_INSTALLED', installed: false, enabled: false, config: {}, artifactManifestConfigured: false })
 const form = reactive(createEmptyDshConfigForm())
 const targetVersion = ref('')
+interface DiagnosticCheck { id: string; status: string; code?: string; actual?: string; required?: string; message?: string; remediation?: string }
+interface Diagnostics { targetVersion: string; checkedAt?: string; ready: boolean; checks: DiagnosticCheck[] }
+const diagnostics = ref<Diagnostics>()
+const diagnosticsLegacy = ref(false)
+let diagnosticRequest = 0
+watch(targetVersion, () => { diagnosticRequest++; diagnostics.value = undefined; diagnosticsLegacy.value = false }, { flush: 'sync' })
 const exactVersion = ref('')
 const advanced = ref(false)
 const baseline = ref(JSON.stringify(form))
@@ -169,6 +182,43 @@ function save() { return run(persistDraft, 'DSH 配置已保存') }
 function saveAndTest() { return run(async () => { await persistDraft(); const response = await dshApi.testConnection(); return response }, 'DSH 配置已保存并完成 SDK 检测') }
 function addVersion() { if (dirty.value || runtimeLocked.value) return; return run(async () => { const version = exactVersion.value.trim(); const response = await dshApi.addVersion(version); targetVersion.value = version; exactVersion.value = ''; return response }, '版本已添加') }
 function phaseLabel(phase?: string) { return ({COMPLETED:'已完成', FAILED:'失败，请检查原因后重试', INTERRUPTED:'已中断，可重试', QUEUED:'等待执行', PREPARING:'准备候选版本', SNAPSHOTTING:'备份运行时数据', CHECKING:'检测 SDK 与模型', ACTIVATING:'激活候选版本', DRAINING:'等待活动任务结束', INSTALLING:'安装候选版本', VALIDATING:'验证候选版本', SWITCHING:'切换版本', ROLLING_BACK:'恢复旧版本'} as Record<string,string>)[phase || ''] || phase || '等待状态' }
+function installStageLabel(stage: string) { return ({ DIAGNOSING: '诊断安装环境', RESOLVING: '解析可信版本', INSTALLING: '安装依赖', VERIFYING: '验证安装结果' } as Record<string,string>)[stage] || '安装阶段未知' }
+function diagnosticStatus(value: string) { return ({ PASS:'通过', FAIL:'未通过', WARN:'警告', UNKNOWN:'未知，尚未确认' } as Record<string,string>)[value] || '未知，尚未确认' }
+function diagnosticName(id: string) { return ({ platform:'本机平台', node:'Node.js', npm:'npm', storage:'安装存储空间', writable:'安装目录权限', disk:'磁盘空间' } as Record<string,string>)[id] || id }
+const integrityGuidance = '请保留当前运行时，联系管理员核对官方版本元数据与候选版本锁定文件，确认候选包和可执行文件的完整性后再重试。'
+const installGuidance: Record<string,string> = {
+  'dsh.catalog_integrity_mismatch': integrityGuidance,
+  'dsh.frozen_lock_changed': integrityGuidance,
+  'dsh.package_integrity_mismatch': integrityGuidance,
+  'dsh.package_version_mismatch': integrityGuidance,
+  'dsh.executable_missing': integrityGuidance,
+  'dsh.executable_unavailable': integrityGuidance,
+  'dsh.node_timeout': '检测 Node.js 超时，请检查服务进程可运行 node --version，确认 PATH 和进程权限后重新诊断。',
+  'dsh.npm_timeout': '检测 npm 超时，请检查服务进程可运行 npm --version，确认 PATH 和进程权限后重新诊断。',
+  'dsh.npm_range_unsupported': '无法确认 npm 版本范围，请安装 npm 11.16.0 或更新版本后重新诊断。',
+  'dsh.install_root_unverified': '无法确认安装目录权限，请检查运行服务用户的目录访问权限后重新诊断。',
+  'dsh.disk_space_unverified': '无法确认可用磁盘空间，请检查安装目录所在磁盘的剩余空间和访问权限后重新诊断。',
+  'dsh.node_range_unsupported': '适配器无法解析此 Node.js 版本范围，请选择使用受支持版本范围的可信版本，或联系管理员更新适配器后重新诊断。',
+  'dsh.unsupported_platform': '当前平台不受支持，请使用受支持的平台安装。',
+  'dsh.install_script_policy_required': '此版本需要尚未审核的依赖安装脚本，请联系管理员审核脚本策略或选择其他可信版本。',
+  'dsh.official_registry_unavailable': '无法获取官方 npm 版本，请检查精确版本号、网络和代理配置后重试。',
+  'dsh.node_missing': '请安装 Node.js，并确保服务进程的 PATH 可找到 node，然后重启服务并重新诊断。',
+  'dsh.npm_missing': '请安装 npm，并确保服务进程的 PATH 可找到 npm，然后重启服务并重新诊断。',
+  'dsh.node_version_unverified': '无法确认 Node.js 版本，请检查服务进程可运行 node --version，并重新诊断。',
+  'dsh.npm_version_unverified': '无法确认 npm 版本，请检查服务进程可运行 npm --version，并重新诊断。',
+  'dsh.node_version_unsupported': '请安装满足所选版本要求的 Node.js，重启服务后重新诊断。',
+  'dsh.npm_version_unsupported': '请升级 npm 至 11.16.0 或更新版本，以支持依赖脚本策略，重启服务后重新诊断。',
+  'dsh.platform_unsupported': '当前平台不受支持，请使用受支持的平台安装。',
+  'dsh.install_root_unwritable': '安装目录不可写，请为运行 MateClaw 的用户配置可写目录并重新诊断。',
+  'dsh.disk_space_low': '可用空间低于安装预留空间估算，请核对实际安装需求，必要时清理磁盘或更换安装目录后重新诊断。',
+  'dsh.install_timeout': '安装超时，请检查官方 npm 网络连接和代理设置后重试。',
+  'dsh.registry_untrusted': '软件源不可信，请使用官方 npm 软件源后重试。',
+  'dsh.install_scripts_forbidden': '安装脚本策略不允许此版本，请选择符合策略的可信版本。',
+  'dsh.integrity_mismatch': integrityGuidance,
+  'dsh.candidate_file_check_failed': '候选版本文件检查失败，请重新安装可信版本。',
+  'dsh.candidate_handshake_failed': '候选版本 SDK 握手失败，请检查 SDK profile 和连接配置后重试。',
+}
+function diagnosticGuidance(check: DiagnosticCheck) { return installGuidance[check.code || ''] || (check.status === 'PASS' ? '检查通过。' : '此项尚未确认，请核对当前值与要求，修复后重新诊断。') }
 function operationMessage(item: Operation) {
   const guidance = ({
     'dsh.install_failed': '安装失败，请检查 Node.js / npm 是否满足要求，以及官方 npm 网络连接，然后重试。',
@@ -176,14 +226,42 @@ function operationMessage(item: Operation) {
     'dsh.stale_configuration': '配置已发生变化，请刷新状态后重试。未保存的修改会保留。',
     'dsh.drain_timeout': '等待活动任务结束超时，请等待任务完成后重试。',
   } as Record<string, string>)[item.errorCode || '']
-  return guidance || item.message || ''
+  return installGuidance[item.errorCode || ''] || guidance || (item.errorCode ? '操作未完成，请重新诊断并核对配置后重试。' : item.message) || ''
 }
 function canRollback(item: Operation) { return item.rollbackAvailable === 'true' || (item.rollbackAvailable == null && item.state === 'COMPLETED' && !!item.previousGeneration) }
 async function loadHistory() { if (!dshApi.history) return; const response = await dshApi.history(); if (!disposed) history.value = response.data || [] }
 async function selectOperation(item: Operation) { if (runtimeLocked.value) return; if (pollTimer) clearTimeout(pollTimer); Object.keys(operation).forEach(key => delete operation[key]); Object.assign(operation, item); await pollOperation() }
 function verify() { return run(dshApi.verify, 'DSH 配置验证完成') }
+async function checkBeforeInstall(version: string) {
+  const request = ++diagnosticRequest
+  diagnostics.value = undefined; diagnosticsLegacy.value = false
+  try {
+    if (!dshApi.diagnostics) { diagnosticsLegacy.value = true; return true }
+    const response = await dshApi.diagnostics({ targetVersion: version })
+    if (disposed || request !== diagnosticRequest || targetVersion.value !== version) return false
+    const result = response?.data ?? response
+    if (result?.targetVersion !== version || typeof result.ready !== 'boolean' || !Array.isArray(result.checks)) throw new Error('invalid diagnostics')
+    diagnostics.value = result
+    return result.ready === true
+  } catch (e: any) {
+    if (disposed || request !== diagnosticRequest || targetVersion.value !== version) return false
+    if ([404, 405].includes(e?.response?.status)) { diagnosticsLegacy.value = true; return true }
+    error.value = '安装前诊断失败，请检查服务端连接后重试。'
+    return false
+  }
+}
+async function diagnose() {
+  if (busy.value || disposed || dirty.value || runtimeLocked.value || !targetVersion.value) return
+  busy.value = true; error.value = ''
+  try { await checkBeforeInstall(targetVersion.value) } finally { busy.value = false }
+}
 async function install() {
-  return startOperation(() => dshApi.install({ targetVersion: targetVersion.value, expectedRevision: status.configRevision || '', idempotencyKey: crypto.randomUUID() }))
+  const version = targetVersion.value
+  if (!version) return
+  return startOperation(async () => {
+    if (!await checkBeforeInstall(version) || disposed || targetVersion.value !== version || dirty.value) return undefined
+    return dshApi.install({ targetVersion: version, expectedRevision: status.configRevision || '', idempotencyKey: crypto.randomUUID() })
+  })
 }
 async function rollback(id: string) {
   if (dirty.value || busy.value || runtimeLocked.value) return
@@ -196,7 +274,7 @@ async function startOperation(action: () => Promise<any>) {
   busy.value = true; error.value = ''
   try {
     const response: any = await action()
-    if (disposed) return
+    if (disposed || !response) return
     Object.keys(operation).forEach(key => delete operation[key])
     Object.assign(operation, response?.data ?? response)
     try { await loadHistory() } catch { /* Polling remains available on older servers. */ }

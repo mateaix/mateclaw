@@ -13,6 +13,23 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DshReleaseCatalogTest {
+    @Test void readsBootstrapMetadataWithoutCreatingCatalog(@TempDir Path root) {
+        var catalog = new DshReleaseCatalog(root.resolve("absent").toString(), new ObjectMapper());
+        assertEquals("0.2.2-rc.5", catalog.readOnlyRelease("0.2.2-rc.5").version());
+        assertTrue(!Files.exists(root.resolve("absent")));
+        assertThrows(IllegalArgumentException.class, () -> catalog.readOnlyRelease("9.9.9"));
+        assertTrue(!Files.exists(root.resolve("absent")));
+    }
+
+    @Test void diagnosticsCanReportBlockedStorageWithoutInitializingCatalog(@TempDir Path root) throws Exception {
+        Path file = Files.writeString(root.resolve("blocked"), "file");
+        var installer = new DshPinnedInstaller(new ObjectMapper(), new DshReleaseCatalog(file.toString(), new ObjectMapper()));
+        var report = installer.diagnostics("0.2.2-rc.5", file.resolve("candidate"));
+        assertTrue(!report.ready());
+        assertTrue(report.checks().stream().anyMatch(check -> "dsh.install_root_unwritable".equals(check.code())));
+        assertEquals("file", Files.readString(file));
+    }
+
     @Test void bootstrapLocksBecomeDurableCatalogEntries(@TempDir Path root) throws Exception {
         var catalog = new DshReleaseCatalog(root.toString(), new ObjectMapper());
         assertEquals("0.2.2-rc.5", catalog.recommendedVersion());
@@ -34,6 +51,7 @@ class DshReleaseCatalogTest {
         assertEquals("official-npm", release.source());
         assertTrue(!release.prepared());
         assertEquals(release, new DshReleaseCatalog(root.toString(), mapper).release("1.2.3"));
+        assertEquals(release, new DshReleaseCatalog(root.toString(), mapper).readOnlyRelease("1.2.3"));
     }
     @Test void existingExactDescriptorCannotBeReplacedByRegistryChanges(@TempDir Path root) throws Exception {
         var first = fakeCatalog(root, new AtomicInteger(), false, false);

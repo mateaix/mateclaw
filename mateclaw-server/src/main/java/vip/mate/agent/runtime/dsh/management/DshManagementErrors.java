@@ -20,7 +20,17 @@ final class DshManagementErrors {
             case "dsh.upgrade_in_progress", "dsh.home_busy" -> new Failure(code, 409, "A runtime task or upgrade is still active. Wait for it to finish before retrying.");
             case "dsh.operation_missing" -> new Failure(code, 404, "The saved operation was not found. Refresh upgrade history.");
             case "dsh.official_registry_unavailable" -> new Failure(code, 503, "Could not read the official npm release. Check the exact version and registry connectivity.");
-            case "dsh.install_failed", "dsh.node_version_unverified", "dsh.install_timeout" -> new Failure(code, 500, "Installation failed. Check Node.js/npm compatibility, network access and disk space; the active version was retained.");
+            case "dsh.node_missing" -> new Failure(code, 400, "Install Node.js and restart the backend so its PATH includes node.");
+            case "dsh.npm_missing" -> new Failure(code, 400, "Install npm 11.16.0 or newer and restart the backend so its PATH includes npm.");
+            case "dsh.node_version_unverified", "dsh.node_version_unsupported", "dsh.node_range_unsupported" -> new Failure(code, 400, "Use a Node.js version matching the selected release requirements; rerun environment diagnostics after restarting the backend.");
+            case "dsh.npm_version_unsupported" -> new Failure(code, 400, "Upgrade npm to 11.16.0 or newer for the managed dependency script policy, then rerun diagnostics.");
+            case "dsh.node_timeout", "dsh.npm_timeout" -> new Failure(code, 400, "The runtime version check timed out. Check the backend PATH and executable startup, then rerun diagnostics.");
+            case "dsh.npm_version_unverified", "dsh.npm_range_unsupported" -> new Failure(code, 400, "The npm version could not be verified. Use stable npm 11.16.0 or newer and rerun diagnostics.");
+            case "dsh.install_root_unverified" -> new Failure(code, 400, "The installation directory could not be inspected. Check backend filesystem permissions and rerun diagnostics.");
+            case "dsh.install_root_unwritable" -> new Failure(code, 400, "Give the backend account write access to the managed installation directory, then rerun diagnostics.");
+            case "dsh.unsupported_platform" -> new Failure(code, 400, "Use a platform supported by the selected release or configure an independently verified external runtime.");
+            case "dsh.install_timeout" -> new Failure(code, 500, "Installation timed out. Check npm registry connectivity and retry; the active version was retained.");
+            case "dsh.install_failed" -> new Failure(code, 500, "Installation failed. Check Node.js/npm compatibility, network access and disk space; the active version was retained.");
             case "dsh.install_script_policy_required" -> new Failure(code, 400, "This release requires an unreviewed dependency install script. Ask an administrator to review its lifecycle policy.");
             case "dsh.candidate_handshake_failed" -> new Failure(code, 500, "Candidate SDK initialization failed. Check Node.js and runtime configuration; the active version was retained.");
             case "dsh.candidate_model_check_failed" -> new Failure(code, 500, "Candidate model test failed. Check model credentials and endpoint; the active version was retained.");

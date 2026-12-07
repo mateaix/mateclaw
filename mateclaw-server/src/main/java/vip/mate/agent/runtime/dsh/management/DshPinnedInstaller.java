@@ -19,19 +19,46 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /** Installs exact SDK packages into a candidate prefix without touching global npm state. */
 @Component
 public class DshPinnedInstaller {
     public record Release(String version, String channel, String integrity) {}
     public record Installation(String version, String platform, String executablePath, String integrity) {}
+    private final ThreadLocal<Consumer<String>> progress = new ThreadLocal<>();
+
+    public final class ProgressScope implements AutoCloseable {
+        private final Consumer<String> previous;
+        private ProgressScope(Consumer<String> previous) { this.previous = previous; }
+        @Override public void close() { if (previous == null) progress.remove(); else progress.set(previous); }
+    }
+
+    /** Scoped to the installing thread; legacy install callers need no observer. */
+    public ProgressScope trackProgress(Consumer<String> observer) {
+        Consumer<String> previous = progress.get();
+        progress.set(observer);
+        return new ProgressScope(previous);
+    }
+
+    void installStage(String stage) {
+        Consumer<String> observer = progress.get();
+        if (observer != null) observer.accept(stage);
+    }
+
     private final ObjectMapper mapper;
     private final DshReleaseCatalog catalog;
+    private final DshInstallDiagnostics diagnostics;
 
     @Autowired
-    public DshPinnedInstaller(ObjectMapper mapper, DshReleaseCatalog catalog) {
+    public DshPinnedInstaller(ObjectMapper mapper, DshReleaseCatalog catalog, DshInstallDiagnostics diagnostics) {
+        this.diagnostics = diagnostics;
         this.mapper = mapper;
         this.catalog = catalog;
+    }
+
+    public DshPinnedInstaller(ObjectMapper mapper, DshReleaseCatalog catalog) {
+        this(mapper, catalog, new DshInstallDiagnostics());
     }
 
     public DshPinnedInstaller(ObjectMapper mapper) {
@@ -52,7 +79,7 @@ public class DshPinnedInstaller {
     public List<DshReleaseCatalog.Release> releases() { return catalog.releases(); }
     public String recommendedVersion() { return catalog.recommendedVersion(); }
     public DshReleaseCatalog.Release addVersion(String version) throws Exception { return catalog.addVersion(version); }
-    public void validateTarget(String version) { catalog.release(version); }
+    public void validateTarget(String version) { catalog.readOnlyRelease(version); }
     public String profileForVersion(String version) { return catalog.release(version).profile(); }
 
     public static String platform(String os, String arch) {
@@ -61,10 +88,22 @@ public class DshPinnedInstaller {
         throw new IllegalArgumentException("dsh.unsupported_platform: managed install supports Linux x64 and macOS arm64 candidates");
     }
 
+    public DshInstallDiagnostics.Report diagnostics(String version, Path root) {
+        return diagnostics.inspect(catalog.readOnlyRelease(version), root);
+    }
+
     public Installation install(String version, Path prefix) throws Exception {
-        DshReleaseCatalog.Release release = catalog.release(version);
+        DshReleaseCatalog.Release release = catalog.readOnlyRelease(version);
+        installStage("DIAGNOSING");
+        var report = diagnostics.inspect(release, prefix);
+        if (!report.ready()) {
+            String code = report.checks().stream().filter(check -> "FAIL".equals(check.status()) || "UNKNOWN".equals(check.status()))
+                    .map(DshInstallDiagnostics.Check::code).findFirst().orElse("dsh.environment_check_failed");
+            throw new IllegalStateException(code);
+        }
         String platform = platform(System.getProperty("os.name"), System.getProperty("os.arch"));
         if (Files.exists(prefix)) throw new IllegalArgumentException("dsh.candidate_directory_exists");
+        installStage("RESOLVING");
         Path frozenLock = catalog.prepare(version);
         Files.createDirectories(prefix);
         Path log = prefix.resolve("install.log");
@@ -77,8 +116,10 @@ public class DshPinnedInstaller {
         Map<String, Object> manifest = new HashMap<>(DshReleaseCatalog.manifest(release));
         manifest.put("allowScripts", installScripts(trusted.path("packages")));
         mapper.writeValue(prefix.resolve("package.json").toFile(), manifest);
+        installStage("INSTALLING");
         execute(List.of("npm", "ci", "--prefix", prefix.toString(), "--registry=https://registry.npmjs.org",
                 "--engine-strict", "--no-audit", "--no-fund"), prefix, log, Duration.ofMinutes(5));
+        installStage("VERIFYING");
         if (!Arrays.equals(Files.readAllBytes(frozenLock), Files.readAllBytes(prefix.resolve("package-lock.json"))))
             throw new IllegalStateException("dsh.frozen_lock_changed");
         JsonNode lock = mapper.readTree(prefix.resolve("package-lock.json").toFile());

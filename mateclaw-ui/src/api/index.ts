@@ -820,6 +820,7 @@ export const settingsApi = {
 
 // ==================== DeepSeek Harness runtime ====================
 export const dshApi = {
+  diagnostics: (data: { targetVersion: string }) => http.post('/admin/dsh/diagnostics', data),
   status: () => http.get('/admin/dsh/status'),
   saveConfig: (data: Record<string, string>) => http.put('/admin/dsh/config', data),
   install: (data?: { targetVersion: string; expectedRevision: string; idempotencyKey: string }) => http.post('/admin/dsh/install', data),

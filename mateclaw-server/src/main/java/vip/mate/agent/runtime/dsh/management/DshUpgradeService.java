@@ -78,6 +78,10 @@ public class DshUpgradeService {
         return installer.addVersion(version);
     }
 
+    public DshInstallDiagnostics.Report diagnostics(String version) {
+        return installer.diagnostics(version, store.root());
+    }
+
     public List<Map<String, String>> history() {
         String active = store.activeRuntimeGeneration();
         return store.operations().stream().map(operation -> publicOperation(operation, active)).toList();
@@ -122,7 +126,7 @@ public class DshUpgradeService {
         Map<String, String> result = new HashMap<>();
         for (String field : List.of("id", "kind", "targetVersion", "restoreGeneration", "expectedRevision", "state",
                 "createdAt", "updatedAt", "candidateGeneration", "previousGeneration", "message", "handshakeStatus",
-                "handshakeCheckedAt", "taskStatus", "taskCheckedAt", "homesChecked", "errorCode")) {
+                "handshakeCheckedAt", "taskStatus", "taskCheckedAt", "homesChecked", "errorCode", "installStage", "installStageUpdatedAt")) {
             if (operation.containsKey(field)) result.put(field, operation.get(field));
         }
         boolean rollback = "COMPLETED".equals(operation.get("state"))
@@ -155,7 +159,15 @@ public class DshUpgradeService {
             Path directory = store.root().resolve("releases").resolve(candidate);
             transition(op, "PREPARING", "Preparing an isolated candidate");
             DshPinnedInstaller.Installation installation = null;
-            if (op.get("kind").equals("upgrade")) installation = installer.install(op.get("targetVersion"), directory.resolve("package"));
+            if (op.get("kind").equals("upgrade")) {
+                try (var progress = installer.trackProgress(stage -> {
+                    op.put("installStage", stage);
+                    op.put("installStageUpdatedAt", Instant.now().toString());
+                    store.saveOperation(id, op);
+                })) {
+                    installation = installer.install(op.get("targetVersion"), directory.resolve("package"));
+                }
+            }
             store.beginUpgrade(id, op.get("expectedRevision"));
             gate = true;
             transition(op, "DRAINING", "Waiting for active DSH turns; new DSH turns are temporarily blocked");

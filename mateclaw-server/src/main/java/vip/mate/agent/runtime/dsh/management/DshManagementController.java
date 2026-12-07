@@ -35,6 +35,7 @@ public class DshManagementController {
     public record UpgradeRequest(String targetVersion, String expectedRevision, String idempotencyKey) {}
     public record RollbackRequest(String expectedRevision, String idempotencyKey) {}
     public record VersionRequest(String version) {}
+    public record DiagnosticsRequest(String targetVersion) {}
 
     @GetMapping("/status")
     @RequireGlobalAdmin
@@ -62,6 +63,12 @@ public class DshManagementController {
 
     /** Retain the former Java entry point as well as empty-body HTTP clients. */
     public R<Map<String, String>> install() { return install(null); }
+
+    @PostMapping("/diagnostics")
+    @RequireGlobalAdmin
+    public R<DshInstallDiagnostics.Report> diagnostics(@RequestBody DiagnosticsRequest request) {
+        return R.ok(upgrades.diagnostics(request.targetVersion()));
+    }
 
     @GetMapping("/catalog")
     @RequireGlobalAdmin
