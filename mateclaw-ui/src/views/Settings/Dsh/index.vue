@@ -21,8 +21,8 @@
 
     <template v-else>
       <div class="settings-card">
-        <div class="card-heading"><div><h3>运行时配置</h3><p>托管配置优先于 application.yml 和旧环境变量。</p></div><span v-if="status.config?.apiKeyConfigured" class="configured-badge">API Key 已配置</span></div>
-        <p class="muted-note">留空的连接参数可继承已有 Provider 配置；API Key 留空保持当前值。</p><button class="btn-secondary" @click="advanced = !advanced">{{ advanced ? '收起高级配置' : '高级配置' }}</button><div class="form-grid">
+        <div class="card-heading"><div><h3>运行时配置</h3><p>托管配置优先于 application.yml 和旧环境变量。</p></div><div class="card-heading-actions"><span v-if="status.config?.apiKeyConfigured" class="configured-badge">API Key 已配置</span><button class="btn-secondary" @click="advanced = !advanced" :aria-expanded="advanced">{{ advanced ? '收起高级配置' : '高级配置' }}</button></div></div>
+        <p class="muted-note config-hint">留空的连接参数可继承已有 Provider 配置；API Key 留空保持当前值。</p><div class="form-grid">
           <label v-if="advanced"><span>可执行文件</span><input :disabled="runtimeLocked" v-model="form.executable_path" placeholder="/absolute/path/to/dsh" /></label>
           <label v-if="advanced"><span>SDK Profile</span><input :disabled="runtimeLocked" v-model="form.profile" readonly /></label>
           <label v-if="advanced"><span>独立数据根目录</span><input :disabled="runtimeLocked" v-model="form.home_root" placeholder="留空使用托管目录" /></label>
@@ -33,7 +33,7 @@
           <label><span>模型</span><input :disabled="runtimeLocked" v-model="form.model_name" placeholder="deepseek-v4-flash" /></label>
           <label><span>API Key</span><input :disabled="runtimeLocked" v-model="form.api_key" type="password" autocomplete="new-password" placeholder="留空表示保持当前值" /></label>
         </div>
-        <p v-if="dirty" class="muted-note">有未保存的修改，请先保存，再安装、添加版本、回滚、检测或启用。</p><div class="actions"><button class="btn-primary" :disabled="busy || runtimeLocked" @click="save">保存配置</button><button class="btn-primary" :disabled="busy || runtimeLocked" @click="saveAndTest">保存并检测</button><button class="btn-secondary" :disabled="busy || runtimeLocked || dirty" @click="verify">验证配置</button></div>
+        <p v-if="dirty" class="muted-note">有未保存的修改，请先保存，再安装、添加版本、回滚、检测或启用。</p><div class="actions"><button class="btn-secondary" :disabled="busy || runtimeLocked" @click="save">保存配置</button><button class="btn-primary" :disabled="busy || runtimeLocked" @click="saveAndTest">保存并检测</button><button class="btn-secondary" :disabled="busy || runtimeLocked || dirty" @click="verify">验证配置</button></div>
       </div>
 
       <div class="settings-card install-card">
@@ -41,23 +41,29 @@
         <div class="actions"><button class="btn-secondary" :disabled="catalogBusy || refresh.refreshing || catalogUnsupported" @click="refreshCatalog">刷新版本清单</button></div>
         <p v-if="catalogUnsupported" class="muted-note" role="status">当前服务端不支持后台刷新，保留已有版本清单</p>
         <p v-else class="muted-note" role="status">{{ refresh.refreshing ? '正在后台刷新版本清单' : refresh.stale ? '清单已过期，保留上次可用版本' : '版本清单可用' }} · 上次成功：{{ refresh.lastSuccessAt || '尚无记录' }}<span v-if="refresh.errorCode || catalogError"> · 刷新失败，请检查官方 npm 连接后重试；现有版本仍保留。</span></p>
-        <div v-if="policyAvailable" class="form-grid">
-          <label><span>后台刷新清单</span><input :disabled="policyBusy" v-model="policy.refreshEnabled" type="checkbox" /></label>
+        <div v-if="policyAvailable" class="policy-panel">
+          <div class="policy-heading"><h4>版本管理策略</h4><label class="refresh-toggle"><input :disabled="policyBusy" v-model="policy.refreshEnabled" type="checkbox" /><span>后台自动刷新</span></label></div>
+          <div class="form-grid policy-grid">
           <label><span>刷新间隔（分钟，5–1440）</span><input :disabled="policyBusy" v-model.number="policy.refreshIntervalMinutes" type="number" min="5" max="1440" /></label>
           <label><span>检测并发数（1–4）</span><input :disabled="policyBusy" v-model.number="policy.checkConcurrency" type="number" min="1" max="4" /></label>
-          <button class="btn-secondary" :disabled="policyBusy" @click="savePolicy">保存管理策略</button>
+          </div>
+          <div class="policy-footer"><span class="muted-note">定期更新可安装版本，不会自动升级运行时。</span><button class="btn-secondary" :disabled="policyBusy" @click="savePolicy">保存管理策略</button></div>
         </div><p v-if="policyMessage" class="muted-note">{{ policyMessage }}</p>
-        <label>目标版本 <select v-model="targetVersion" :disabled="busy || runtimeLocked"><option v-for="release in status.catalog || []" :key="release.version" :value="release.version">{{ release.version }} · {{ release.channel === 'alpha' ? '实验预览' : release.version.includes('-') ? '预发布' : '正式版' }}</option></select></label>
-        <div class="actions"><input v-model="exactVersion" aria-label="添加精确版本" placeholder="精确版本，例如 0.2.3-alpha.4" /><button class="btn-secondary" :disabled="busy || runtimeLocked || dirty || !exactVersion.trim()" @click="addVersion">添加版本</button></div><p v-if="selectedRelease" class="muted-note">Node.js：{{ selectedRelease.nodeRange || '由服务端检测' }} · {{ selectedRelease.version === status.recommendedVersion ? '推荐版本' : '显式选择版本' }} · 来源：{{ selectedRelease.source || '服务端可信清单' }}</p><p class="muted-note">当前版本：{{ status.activeVersion || '未知 / 外部安装' }}。候选版本需完成本机检测，不代表已通过所有平台验证。</p>
-        <div class="actions">
+        <div class="version-panel"><h4>选择安装版本</h4>
+        <label class="version-field">目标版本 <select v-model="targetVersion" :disabled="busy || runtimeLocked"><option v-for="release in status.catalog || []" :key="release.version" :value="release.version">{{ release.version }} · {{ release.channel === 'alpha' ? '实验预览' : release.version.includes('-') ? '预发布' : '正式版' }}</option></select></label>
+        <div class="version-add"><label for="dsh-exact-version">添加其他版本</label><div class="actions version-actions"><input id="dsh-exact-version" v-model="exactVersion" aria-label="添加精确版本" placeholder="精确版本，例如 0.2.3-alpha.4" /><button class="btn-secondary" :disabled="busy || runtimeLocked || dirty || !exactVersion.trim()" @click="addVersion">添加版本</button></div></div><p v-if="selectedRelease" class="muted-note">Node.js：{{ selectedRelease.nodeRange || '由服务端检测' }} · {{ selectedRelease.version === status.recommendedVersion ? '推荐版本' : '显式选择版本' }} · 来源：{{ selectedRelease.source || '服务端可信清单' }}</p><p class="muted-note">当前版本：{{ status.activeVersion || '未知 / 外部安装' }}。候选版本需完成本机检测，不代表已通过所有平台验证。</p>
+        <div class="actions install-actions">
           <button class="btn-secondary" :disabled="busy || runtimeLocked || dirty || !targetVersion" @click="diagnose">安装前诊断</button>
-          <button class="btn-secondary" :disabled="busy || runtimeLocked || dirty || !targetVersion" @click="install">安装 / 升级所选版本</button>
+          <button class="btn-primary" :disabled="busy || runtimeLocked || dirty || !targetVersion" @click="install">安装 / 升级所选版本</button>
+        </div></div>
+        <div class="connection-panel"><h4>连接检测与启用</h4><p class="muted-note">先验证 SDK 握手，再测试真实模型；模型测试会调用已配置的模型。</p><div class="connection-actions"><div class="actions">
           <button class="btn-secondary" :disabled="busy || runtimeLocked || dirty || !status.installed" @click="testConnection">测试 SDK 握手</button>
           <button class="btn-secondary" :disabled="busy || runtimeLocked || dirty || !status.installed" @click="testTask">测试真实模型</button>
-          <button v-if="status.enabled" class="btn-danger" :disabled="busy || runtimeLocked" @click="disable">停用</button>
+          </div><div class="actions runtime-actions"><button v-if="status.enabled" class="btn-danger" :disabled="busy || runtimeLocked" @click="disable">停用</button>
           <button v-else class="btn-primary" :disabled="busy || dirty || !canEnable" @click="enable">启用 DSH</button>
         </div>
-        <p class="muted-note">安装前会检测本机平台、Node.js 与版本完整性；真实模型测试会调用已配置的模型。</p>
+        </div></div>
+        <p class="muted-note">安装前会检测本机平台、Node.js 与版本完整性。</p>
         <div v-if="diagnostics" class="muted-note" role="status">
           <strong>安装前诊断 · {{ diagnostics.targetVersion }} · {{ diagnostics.ready ? '可安装' : '请先修复或确认以下问题' }}</strong>
           <p>检查时间：{{ diagnostics.checkedAt || '未知' }}</p>
@@ -378,22 +384,120 @@ onUnmounted(() => { disposed = true; if (catalogTimer) clearTimeout(catalogTimer
 </script>
 
 <style scoped>
-.dsh-page { width: 100%; }
+.dsh-page {
+  --dsh-action-bg: var(--mc-primary-hover);
+  width: 100%;
+  min-width: 0;
+  color-scheme: light;
+}
+html.dark .dsh-page {
+  --dsh-action-bg: var(--mc-primary);
+  color-scheme: dark;
+}
 .section-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; margin-bottom: 18px; }
+.section-header > div { min-width: 0; flex: 1; }
+.state-pill { flex: 0 0 auto; white-space: nowrap; align-self: flex-start; }
 .section-title { margin: 3px 0 6px; font-size: 24px; color: var(--mc-text-primary); }
-.section-desc, .card-heading p { margin: 0; color: var(--mc-text-secondary); font-size: 13px; line-height: 1.55; }
-.state-pill, .configured-badge { display: inline-flex; border: 1px solid var(--mc-border); border-radius: 999px; padding: 6px 10px; color: var(--mc-text-secondary); font-size: 12px; white-space: nowrap; background: rgba(255,255,255,.35); }
-.state-enabled, .configured-badge { color: var(--mc-success, #287a52); border-color: rgba(40,122,82,.25); }
-.dsh-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; padding: 14px; margin-bottom: 14px; }
-.dsh-step { display: flex; align-items: center; gap: 9px; padding: 10px; color: var(--mc-text-tertiary); border-radius: 10px; }
-.dsh-step.active { background: rgba(255,255,255,.42); color: var(--mc-text-primary); }
-.dsh-step.done { color: var(--mc-success, #287a52); }
+.section-desc, .card-heading p { margin: 0; color: var(--mc-text-secondary); font-size: 13px; line-height: 1.6; }
+.state-pill, .configured-badge {
+  display: inline-flex; border: 1px solid var(--mc-border); border-radius: 999px;
+  padding: 6px 10px; color: var(--mc-text-secondary); font-size: 12px;
+  background: var(--mc-bg-muted); max-width: 100%; overflow-wrap: anywhere;
+}
+.state-enabled, .configured-badge {
+  color: var(--mc-success);
+  border-color: color-mix(in srgb, var(--mc-success) 35%, var(--mc-border));
+  background: color-mix(in srgb, var(--mc-success) 10%, var(--mc-bg-elevated));
+}
+.dsh-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 14px; margin-bottom: 14px; }
+.dsh-step { display: flex; align-items: center; gap: 9px; padding: 10px; color: var(--mc-text-secondary); border-radius: 10px; min-width: 0; }
+.dsh-step.active { background: var(--mc-primary-bg); color: var(--mc-text-primary); }
+.dsh-step.done { color: var(--mc-success); }
 .step-index { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid currentColor; border-radius: 50%; font-size: 11px; flex: 0 0 auto; }
-.dsh-step strong, .dsh-step small { display: block; }.dsh-step strong { font-size: 13px; }.dsh-step small { margin-top: 2px; font-size: 11px; opacity: .8; }
-.settings-card { padding: 18px; margin-bottom: 14px; border: 1px solid var(--mc-border); border-radius: 14px; background: rgba(255,255,255,.25); box-shadow: 0 8px 24px rgba(124,63,30,.04); }
-.card-heading { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; margin-bottom: 16px; }.card-heading h3 { margin: 0 0 4px; font-size: 16px; color: var(--mc-text-primary); }
-.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }.form-grid label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }.form-grid label span { color: var(--mc-text-secondary); font-size: 12px; }.form-grid input { width: 100%; min-height: 36px; padding: 8px 10px; border: 1px solid var(--mc-border); border-radius: 9px; background: rgba(255,255,255,.42); color: var(--mc-text-primary); outline: none; }.form-grid input:focus { border-color: var(--mc-primary); }
-.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }.btn-primary, .btn-secondary, .btn-danger { border: 1px solid var(--mc-border); border-radius: 9px; padding: 8px 13px; font-size: 13px; cursor: pointer; }.btn-primary { color: #fff; background: var(--mc-primary); border-color: var(--mc-primary); }.btn-secondary { color: var(--mc-text-primary); background: rgba(255,255,255,.45); }.btn-danger { color: #a33b32; background: rgba(255,235,230,.65); border-color: rgba(163,59,50,.25); }.btn-primary:disabled, .btn-secondary:disabled, .btn-danger:disabled { opacity: .5; cursor: not-allowed; }.error-card { color: #a33b32; background: rgba(255,235,230,.62); }.loading-card { color: var(--mc-text-secondary); }.muted-note { margin: 12px 0 0; color: var(--mc-text-tertiary); font-size: 12px; line-height: 1.5; }
-dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }dt { color: var(--mc-text-tertiary); font-size: 12px; }dd { margin: 3px 0 0; color: var(--mc-text-primary); font-size: 13px; word-break: break-all; }
-@media (max-width: 760px) { .dsh-steps, .form-grid, dl { grid-template-columns: 1fr; }.section-header { flex-direction: column; } }
+.dsh-step strong, .dsh-step small { display: block; }
+.dsh-step strong { font-size: 13px; }
+.dsh-step small { margin-top: 3px; font-size: 11px; line-height: 1.5; }
+.settings-card {
+  padding: 22px; margin-bottom: 16px; border: 1px solid var(--mc-border);
+  border-radius: 14px; background: var(--mc-bg-elevated); box-shadow: var(--mc-shadow-soft);
+  min-width: 0;
+}
+.card-heading { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; margin-bottom: 18px; }
+.card-heading > div { min-width: 0; }
+.card-heading h3 { margin: 0 0 6px; font-size: 16px; color: var(--mc-text-primary); }
+.card-heading-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; flex-shrink: 0; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 20px; }
+.form-grid label, .version-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; color: var(--mc-text-secondary); font-size: 13px; line-height: 1.5; }
+.dsh-page input:not([type="checkbox"]), .dsh-page select {
+  box-sizing: border-box; width: 100%; min-width: 0; min-height: 40px;
+  padding: 9px 12px; border: 1px solid var(--mc-input-border); border-radius: 9px;
+  background: var(--mc-input-bg); color: var(--mc-input-text); font: inherit; font-size: 13px;
+  transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease;
+}
+.dsh-page input::placeholder { color: var(--mc-text-secondary); opacity: .75; }
+.dsh-page input:not([type="checkbox"]):hover:not(:disabled):not(:focus), .dsh-page select:hover:not(:disabled):not(:focus) { border-color: var(--mc-border-strong); }
+.dsh-page input:not([type="checkbox"]):focus, .dsh-page select:focus {
+  outline: 2px solid color-mix(in srgb, var(--mc-primary) 45%, transparent);
+  outline-offset: 2px; border-color: var(--mc-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mc-primary) 12%, transparent);
+}
+.dsh-page input[readonly] { background: var(--mc-bg-muted); color: var(--mc-text-secondary); }
+.dsh-page input:disabled, .dsh-page select:disabled { background: var(--mc-bg-muted); color: var(--mc-text-secondary); cursor: not-allowed; }
+.form-grid .checkbox-field { flex-direction: row; align-items: center; justify-content: space-between; align-self: end; min-height: 40px; }
+.dsh-page input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; margin: 0; flex: 0 0 18px; accent-color: var(--mc-primary); cursor: pointer; }
+.dsh-page input[type="checkbox"]:focus-visible { outline: 2px solid var(--mc-primary); outline-offset: 3px; }
+.policy-panel { margin-top: 20px; padding: 18px; background: var(--mc-bg-muted); border: 1px solid var(--mc-border-light); border-radius: 12px; }
+.policy-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; margin-bottom: 18px; }
+.policy-heading h4, .version-panel h4, .connection-panel h4 { margin: 0; font-size: 14px; font-weight: 600; color: var(--mc-text-primary); }
+.refresh-toggle { display: inline-flex; align-items: center; gap: 9px; font-size: 13px; color: var(--mc-text-secondary); cursor: pointer; }
+.policy-grid { margin: 0; }
+.policy-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--mc-border); }
+.policy-footer .muted-note { margin: 0; flex: 1 1 220px; }
+.version-panel, .connection-panel { margin-top: 24px; padding-top: 22px; border-top: 1px solid var(--mc-border-light); }
+.version-add { margin-top: 18px; }
+.version-add > label { color: var(--mc-text-secondary); font-size: 13px; }
+.version-add .version-actions { margin-top: 8px; }
+.connection-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 20px; }
+.runtime-actions { margin-left: auto; }
+.policy-grid > button { align-self: end; justify-self: start; }
+.version-field { margin-top: 16px; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 20px; min-width: 0; }
+.version-actions input { flex: 1 1 260px; }
+.btn-primary, .btn-secondary, .btn-danger {
+  border: 1px solid var(--mc-border); border-radius: 9px; padding: 9px 14px;
+  min-height: 38px; font: inherit; font-size: 13px; line-height: 1.4;
+  cursor: pointer; max-width: 100%; overflow-wrap: anywhere;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+.btn-primary { color: var(--mc-text-inverse); background: var(--dsh-action-bg); border-color: var(--dsh-action-bg); font-weight: 600; }
+.btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--dsh-action-bg) 90%, var(--mc-text-primary)); }
+.btn-secondary { color: var(--mc-text-primary); background: var(--mc-bg-elevated); }
+.btn-secondary:hover:not(:disabled) { background: var(--mc-bg-hover); border-color: var(--mc-border-strong); }
+.btn-danger { color: var(--mc-danger); background: var(--mc-danger-bg); border-color: var(--mc-danger-border); }
+.btn-danger:hover:not(:disabled) { border-color: var(--mc-danger); }
+.btn-primary:focus-visible, .btn-secondary:focus-visible, .btn-danger:focus-visible { outline: 2px solid var(--mc-primary); outline-offset: 3px; }
+.btn-primary:disabled, .btn-secondary:disabled, .btn-danger:disabled {
+  color: var(--mc-text-tertiary); background: var(--mc-bg-muted);
+  border-color: var(--mc-border-light); cursor: not-allowed;
+}
+.error-card { color: var(--mc-danger); background: var(--mc-danger-bg); border-color: var(--mc-danger-border); }
+.loading-card { color: var(--mc-text-secondary); }
+.muted-note { margin: 14px 0 0; color: var(--mc-text-secondary); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.config-hint { margin: 0 0 20px; }
+.muted-note > p { margin: 8px 0; }
+dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 0; }
+dt { color: var(--mc-text-secondary); font-size: 12px; }
+dd { margin: 4px 0 0; color: var(--mc-text-primary); font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .dsh-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .form-grid, dl { grid-template-columns: minmax(0, 1fr); }
+  .section-header, .card-heading { flex-direction: column; }
+  .card-heading-actions { justify-content: flex-start; flex-shrink: 1; }
+  .settings-card { padding: 18px; }
+  .policy-panel { padding: 14px; }
+  .runtime-actions { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dsh-page input, .dsh-page select, .dsh-page button { transition: none; }
+}
 </style>
