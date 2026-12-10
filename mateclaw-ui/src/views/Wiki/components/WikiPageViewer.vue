@@ -96,12 +96,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useWikiStore, isProtectedPage, type WikiPage } from '@/stores/useWikiStore'
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore'
 import { wikiApi } from '@/api/index'
+import { fetchWikiImage, prepareWikiImageHtml, WikiImageLoader } from '@/utils/wikiImageAttachments'
 import { useMarkdownRenderer } from '@/composables/useMarkdownRenderer'
 import { postprocessWikilinks, resolveWikilink, type WikilinkRef } from '@/composables/wikilink'
 import { Link, SetUp } from '@element-plus/icons-vue'
@@ -142,7 +143,7 @@ const isLockedNotSystem = computed(() => isProtected.value && !isSystem.value)
 // would silently break cross-material links). See RFC 55 §1.3 / Phase 1.
 const renderedContent = computed(() => {
   if (!store.currentPage?.content) return ''
-  return renderMarkdown(store.currentPage.content, { wikilink: 'none' })
+  return prepareWikiImageHtml(renderMarkdown(store.currentPage.content, { wikilink: 'none' }))
 })
 
 // Project the store's pageRefs into the resolver's lightweight shape. Pulling
@@ -173,10 +174,19 @@ async function runWikilinkPostprocess() {
 // Awaits a microtask so v-html has a chance to repopulate the DOM, then
 // asks the lightbox to walk <img> tags and attach click handlers. Already-
 // bound elements are skipped by the lightbox itself.
-watch(renderedContent, async () => {
+const imageLoader = new WikiImageLoader(fetchWikiImage)
+async function loadPageImages() {
+  await nextTick()
+  const root = articleRef.value
+  if (root) await imageLoader.load(root, t('wiki.imageLoadFailed'), () => lightboxRef.value?.attach(root))
+}
+watch([renderedContent, () => workspace.currentWorkspaceId, editing], async () => {
+  imageLoader.clear()
   await runWikilinkPostprocess()
+  await loadPageImages()
   lightboxRef.value?.attach(articleRef.value)
 })
+onBeforeUnmount(() => imageLoader.clear())
 
 // Re-run wikilink resolution when the refs index changes — a sibling page
 // created or restored from archive should upgrade existing broken spans on
@@ -269,6 +279,7 @@ async function openPage(slug: string) {
 }
 
 onMounted(() => {
+  void loadPageImages()
   // Lazily load archived refs once per KB so the postprocess can label any
   // existing links to archived targets as such instead of treating them as
   // broken. The store dedupes repeated calls, so this is cheap on revisits.
@@ -359,6 +370,7 @@ onMounted(() => {
 .page-content :deep(th), .page-content :deep(td) { padding: 8px 12px; border: 1px solid var(--mc-border-light); text-align: left; }
 .page-content :deep(th) { background: var(--mc-bg-sunken); font-weight: 600; }
 .page-content :deep(hr) { border: none; border-top: 1px solid var(--mc-border-light); margin: 20px 0; }
+.page-content :deep(img[data-wiki-image-state="failed"]) { border: 1px solid var(--el-color-danger); min-height: 28px; }
 .page-content :deep(img) { max-width: 100%; border-radius: 10px; }
 .page-content :deep(.wiki-link) { color: var(--mc-primary); text-decoration: none; cursor: pointer; border-bottom: 1px dashed var(--mc-primary); }
 .page-content :deep(.wiki-link:hover) { text-decoration: underline; }

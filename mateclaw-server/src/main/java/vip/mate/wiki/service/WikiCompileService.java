@@ -162,6 +162,8 @@ public class WikiCompileService {
             throw new IllegalStateException("LLM compile output missing content");
         }
 
+        content = WikiImageReferences.preserve(content, evidenceBlock.toString());
+
         // 4. Persist (create or update via AI path).
         WikiPageEntity persisted;
         boolean created;

@@ -2735,6 +2735,7 @@ export default {
     },
   },
   wiki: {
+    imageLoadFailed: 'Image unavailable. Check access or reprocess the source material.',
     kicker: 'Knowledge Engine',
     desc: 'AI-powered structured knowledge base that digests raw materials into Wiki pages',
     createKB: 'New Knowledge Base',

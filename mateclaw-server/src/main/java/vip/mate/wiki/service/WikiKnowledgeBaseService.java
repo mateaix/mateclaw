@@ -65,6 +65,9 @@ public class WikiKnowledgeBaseService {
     @Autowired(required = false)
     private AgentWikiKbBindingMapper kbBindingMapper;
 
+    @Autowired(required = false)
+    private WikiImageAttachmentService imageAttachments;
+
     /**
      * Summary returned from cascade delete — used by callers (e.g. the
      * controller) to record an audit event with affected-row counts.
@@ -458,6 +461,14 @@ public class WikiKnowledgeBaseService {
         int chunkCount = chunkMapper.delete(
                 new LambdaQueryWrapper<WikiChunkEntity>()
                         .eq(WikiChunkEntity::getKbId, id));
+
+        if (imageAttachments != null) {
+            for (WikiRawMaterialEntity raw : rawMapper.selectList(
+                    new LambdaQueryWrapper<WikiRawMaterialEntity>().eq(WikiRawMaterialEntity::getKbId, id))) {
+                try { imageAttachments.delete(id, raw.getId()); }
+                catch (Exception error) { log.warn("[Wiki] Image cleanup failed raw={}: {}", raw.getId(), error.getMessage()); }
+            }
+        }
 
         int rawCount = rawMapper.delete(
                 new LambdaQueryWrapper<WikiRawMaterialEntity>()

@@ -2747,6 +2747,7 @@ export default {
     checksLoading: '正在采样系统指标',
   },
   wiki: {
+    imageLoadFailed: '图片加载失败，请检查权限或重新处理原始材料',
     kicker: '知识引擎',
     desc: 'AI 驱动的结构化知识库，自动消化原始材料为 Wiki 页面',
     createKB: '新建知识库',

@@ -4,11 +4,13 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.cos.COSDictionary;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDResources;
 import org.apache.pdfbox.pdmodel.graphics.PDXObject;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
+import org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import vip.mate.tool.image.vision.ImageVisionService;
@@ -23,6 +25,9 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 
 /**
  * Extracts inline images from a PDF and runs each through the vision-in
@@ -45,6 +50,52 @@ import java.util.List;
 @Component
 @RequiredArgsConstructor
 public class PdfImageExtractor {
+
+    public record EmbeddedImage(int page, int index, byte[] png) {}
+
+    /** Extract bounded raster assets independently of the optional vision pipeline. */
+    public List<EmbeddedImage> extractImages(Path pdfPath) throws IOException {
+        List<EmbeddedImage> images = new ArrayList<>();
+        try (PDDocument doc = Loader.loadPDF(pdfPath.toFile())) {
+            int page = 0;
+            for (PDPage entry : doc.getPages()) {
+                Set<COSDictionary> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+                collectImages(entry.getResources(), ++page, images, visited, 0);
+                if (images.size() >= MAX_IMAGES_PER_PDF) break;
+            }
+        }
+        return List.copyOf(images);
+    }
+
+    private void collectImages(PDResources resources, int page, List<EmbeddedImage> images,
+                               Set<COSDictionary> visited, int depth) throws IOException {
+        if (resources == null || depth > 16 || !visited.add(resources.getCOSObject())) return;
+        for (COSName name : resources.getXObjectNames()) {
+            if (images.size() >= MAX_IMAGES_PER_PDF) return;
+            try {
+                PDXObject object = resources.getXObject(name);
+                if (object instanceof PDFormXObject form) {
+                    collectImages(form.getResources(), page, images, visited, depth + 1);
+                } else if (object instanceof PDImageXObject image) {
+                    if (image.getWidth() < MIN_IMAGE_SIDE_PX || image.getHeight() < MIN_IMAGE_SIDE_PX) continue;
+                    if ((long) image.getWidth() * image.getHeight() > 20_000_000L) {
+                        log.warn("[PdfImage] Skipping oversized raster page={} name={}", page, name);
+                        continue;
+                    }
+                    byte[] png = encodeAsPng(image.getImage());
+                    long bytes = images.stream().mapToLong(item -> item.png().length).sum();
+                    if (png.length > 5_000_000 || bytes + png.length > 20_000_000) {
+                        log.warn("[PdfImage] Image byte budget exceeded page={} name={}", page, name);
+                        continue;
+                    }
+                    int index = (int) images.stream().filter(item -> item.page() == page).count() + 1;
+                    images.add(new EmbeddedImage(page, index, png));
+                }
+            } catch (IOException | RuntimeException error) {
+                log.warn("[PdfImage] Image extraction failed page={} name={}: {}", page, name, error.getMessage());
+            }
+        }
+    }
 
     private static final int MIN_IMAGE_SIDE_PX = 100;
     private static final int MAX_IMAGES_PER_PDF = 50;
@@ -83,78 +134,14 @@ public class PdfImageExtractor {
         }
 
         List<String> snippets = new ArrayList<>();
-        int totalCaptioned = 0;
-
-        try (PDDocument doc = Loader.loadPDF(pdfFile)) {
-            int pageIdx = 0;
-            for (PDPage page : doc.getPages()) {
-                pageIdx++;
-                if (totalCaptioned >= MAX_IMAGES_PER_PDF) {
-                    log.info("[PdfImage] hit max images cap ({}) for {}; stopping early",
-                            MAX_IMAGES_PER_PDF, pdfPath);
-                    break;
-                }
-
-                PDResources resources = page.getResources();
-                if (resources == null) {
-                    continue;
-                }
-
-                int imgIdx = 0;
-                for (COSName xobjectName : resources.getXObjectNames()) {
-                    if (totalCaptioned >= MAX_IMAGES_PER_PDF) {
-                        break;
-                    }
-
-                    PDXObject xobject;
-                    try {
-                        xobject = resources.getXObject(xobjectName);
-                    } catch (IOException ioe) {
-                        log.debug("[PdfImage] xobject load failed at page={} name={}: {}",
-                                pageIdx, xobjectName.getName(), ioe.getMessage());
-                        continue;
-                    }
-                    if (!(xobject instanceof PDImageXObject pdImage)) {
-                        continue;
-                    }
-
-                    BufferedImage bufferedImage;
-                    try {
-                        bufferedImage = pdImage.getImage();
-                    } catch (IOException | RuntimeException e) {
-                        log.debug("[PdfImage] decode failed at page={} idx={}: {}",
-                                pageIdx, imgIdx + 1, e.getMessage());
-                        continue;
-                    }
-                    if (bufferedImage.getWidth() < MIN_IMAGE_SIDE_PX
-                            || bufferedImage.getHeight() < MIN_IMAGE_SIDE_PX) {
-                        continue;
-                    }
-
-                    imgIdx++;
-                    totalCaptioned++;
-
-                    byte[] pngBytes;
-                    try {
-                        pngBytes = encodeAsPng(bufferedImage);
-                    } catch (IOException ioe) {
-                        log.debug("[PdfImage] PNG encode failed at page={} idx={}: {}",
-                                pageIdx, imgIdx, ioe.getMessage());
-                        continue;
-                    }
-
-                    String caption = captionOrNull(pngBytes);
-                    if (caption == null || caption.isBlank()) {
-                        log.debug("[PdfImage] vision returned no caption page={} idx={}",
-                                pageIdx, imgIdx);
-                        continue;
-                    }
-
-                    snippets.add(String.format("[图 P%d#%d]: %s", pageIdx, imgIdx, caption));
-                }
+        try {
+            for (EmbeddedImage image : extractImages(pdfPath)) {
+                String caption = captionOrNull(image.png());
+                if (caption != null && !caption.isBlank())
+                    snippets.add(String.format("[图 P%d#%d]: %s", image.page(), image.index(), caption));
             }
-        } catch (IOException e) {
-            log.warn("[PdfImage] PDF load failed for {}: {}", pdfPath, e.getMessage());
+        } catch (IOException error) {
+            log.warn("[PdfImage] PDF load failed for {}: {}", pdfPath, error.getMessage());
         }
 
         log.info("[PdfImage] captioned {} image(s) from {}", snippets.size(), pdfPath);

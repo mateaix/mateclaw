@@ -54,6 +54,9 @@ public class WikiRawMaterialService {
     private final PdfImageExtractor pdfImageExtractor;
     private final FeatureFlagService featureFlagService;
 
+    @Autowired(required = false)
+    private WikiImageAttachmentService imageAttachments;
+
     /**
      * RFC-012 follow-up #3：从 partial 状态触发的 reprocess 会在此 set 中打标，
      * 供 {@link vip.mate.wiki.service.WikiProcessingService#processRawMaterial(Long, boolean)}
@@ -757,6 +760,10 @@ public class WikiRawMaterialService {
         // Failure here is soft-logged and non-blocking — operator can run a
         // sweep later if disk usage matters more than the delete RTT.
         if (entity != null) {
+            if (imageAttachments != null) {
+                try { imageAttachments.delete(entity.getKbId(), id); }
+                catch (Exception error) { log.warn("[Wiki] Image cleanup failed raw={}: {}", id, error.getMessage()); }
+            }
             cleanupFile(entity.getSourcePath());
         }
     }
@@ -769,7 +776,9 @@ public class WikiRawMaterialService {
     public String getTextContent(WikiRawMaterialEntity entity) {
         // 已有缓存的提取文本
         if (entity.getExtractedText() != null && !entity.getExtractedText().isBlank()) {
-            return entity.getExtractedText();
+            String enriched = appendPdfImageAssets(entity, entity.getExtractedText());
+            if (!enriched.equals(entity.getExtractedText())) updateExtractedText(entity.getId(), enriched);
+            return enriched;
         }
         // 文本类型直接返回原始内容
         if ("text".equals(entity.getSourceType())) {
@@ -818,7 +827,21 @@ public class WikiRawMaterialService {
                 log.error("[Wiki] Document extraction failed for {}: {}", entity.getSourcePath(), e.getMessage());
             }
         }
+        String imagesOnly = appendPdfImageAssets(entity, "");
+        if (imagesOnly != null && !imagesOnly.isBlank()) {
+            updateExtractedText(entity.getId(), imagesOnly);
+            return imagesOnly;
+        }
         return entity.getOriginalContent();
+    }
+
+    private String appendPdfImageAssets(WikiRawMaterialEntity entity, String body) {
+        if (!"pdf".equals(entity.getSourceType()) || imageAttachments == null) return body;
+        try { return imageAttachments.enrich(entity, body); }
+        catch (Exception error) {
+            log.warn("[Wiki] PDF image extraction failed raw={}: {}", entity.getId(), error.getMessage());
+            return body;
+        }
     }
 
     /**
@@ -832,6 +855,7 @@ public class WikiRawMaterialService {
      * existing rows to pick up captions.
      */
     private String appendPdfImageCaptions(WikiRawMaterialEntity entity, String body) {
+        body = appendPdfImageAssets(entity, body);
         if (!"pdf".equals(entity.getSourceType()) || pdfImageExtractor == null) {
             return body;
         }

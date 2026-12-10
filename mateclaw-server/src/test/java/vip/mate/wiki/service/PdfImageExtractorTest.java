@@ -3,6 +3,10 @@ package vip.mate.wiki.service;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.PDFormContentStream;
+import org.apache.pdfbox.pdmodel.PDResources;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject;
 import org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.junit.jupiter.api.DisplayName;
@@ -15,6 +19,8 @@ import vip.mate.tool.image.vision.VisionResult;
 import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.io.ByteArrayInputStream;
+import javax.imageio.ImageIO;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
@@ -37,6 +43,33 @@ import static org.mockito.Mockito.when;
  * exception) all stay in-process.
  */
 class PdfImageExtractorTest {
+
+    @Test
+    void extractsDisplayableImagesWithoutVision(@TempDir Path tmp) throws Exception {
+        Path pdf = tmp.resolve("display.pdf");
+        writePdfWithImages(pdf, new int[][]{{200, 200}, {50, 50}});
+        PdfImageExtractor extractor = new PdfImageExtractor(null);
+        var images = extractor.extractImages(pdf);
+        assertThat(images).hasSize(1);
+        assertThat(images.getFirst().page()).isEqualTo(1);
+        assertThat(ImageIO.read(new ByteArrayInputStream(images.getFirst().png())).getWidth()).isEqualTo(200);
+    }
+
+    @Test
+    void extractsImagesInsideFormResources(@TempDir Path tmp) throws Exception {
+        Path pdf = tmp.resolve("nested.pdf");
+        try (var document = new PDDocument()) {
+            var form = new PDFormXObject(document);
+            form.setBBox(new PDRectangle(200, 200)); form.setResources(new PDResources());
+            var image = LosslessFactory.createFromImage(document,
+                    new BufferedImage(160, 160, BufferedImage.TYPE_INT_RGB));
+            try (var content = new PDFormContentStream(form)) { content.drawImage(image, 0, 0); }
+            var page = new PDPage(); document.addPage(page);
+            try (var content = new PDPageContentStream(document, page)) { content.drawForm(form); }
+            document.save(pdf.toFile());
+        }
+        assertThat(new PdfImageExtractor(null).extractImages(pdf)).hasSize(1);
+    }
 
     @Test
     @DisplayName("Single inline image at 200×200 produces one marker")

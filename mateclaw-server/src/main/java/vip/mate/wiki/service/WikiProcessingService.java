@@ -1450,7 +1450,7 @@ public class WikiProcessingService {
                 boolean wasCreated = false;
                 boolean ok = false;
                 try {
-                    wasCreated = savePageContent(kb, raw, slug, title, content, pageSummary, pageType, metadataNode, dependsOnNode);
+                    wasCreated = savePageContent(kb, raw, slug, title, WikiImageReferences.preserve(content, chunkText), pageSummary, pageType, metadataNode, dependsOnNode);
                     if (!pageAliases.isEmpty()) {
                         try {
                             pageService.mergeAliasesByTitle(kbId, title, pageAliases);
@@ -1610,7 +1610,7 @@ public class WikiProcessingService {
                 }
                 String title = retryJson.path("title").asText(fallbackTitle);
                 String summary = retryJson.path("summary").asText(fallbackSummary);
-                boolean wasCreated = savePageContent(kb, raw, resolvedSlug, title, content, summary);
+                boolean wasCreated = savePageContent(kb, raw, resolvedSlug, title, WikiImageReferences.preserve(content, chunkText), summary);
                 if (wasCreated) {
                     created.incrementAndGet();
                     String brief = summary.length() > 100 ? summary.substring(0, 100) : summary;
@@ -2106,7 +2106,8 @@ public class WikiProcessingService {
             log.warn("[Wiki] Phase B merge page slug='{}' returned blank content, skipping", slug);
             return false;
         }
-        WikiPageEntity updated = pageService.updatePageByAi(kbId, slug, content, summary, rawId);
+        WikiPageEntity updated = pageService.updatePageByAi(kbId, slug,
+                WikiImageReferences.preserve(content, rawExisting + "\n" + chunkText), summary, rawId);
         log.info("[Wiki] Phase B merge page slug='{}' done", slug);
         // RFC-047 P2: merge paired source lineage on update
         if (updated != null) {
