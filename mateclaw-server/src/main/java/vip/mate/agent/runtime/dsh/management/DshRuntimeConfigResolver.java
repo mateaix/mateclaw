@@ -31,7 +31,9 @@ public final class DshRuntimeConfigResolver {
                         "dsh.api_key", "mateclaw.agent.runtime.dsh.api-key", "DEEPSEEK_API_KEY"),
                 firstNonBlank(managed, properties, environment, "dsh.profile", "mateclaw.agent.runtime.dsh.profile", "DSH_PROFILE"),
                 patches(firstNonBlank(managed, properties, environment, "dsh.patch_paths", "mateclaw.agent.runtime.dsh.patch-paths", "DSH_PATCH_PATHS")),
-                firstNonBlank(managed, properties, environment, "dsh.home_root", "mateclaw.agent.runtime.dsh.home-root", "MATECLAW_DSH_HOME_ROOT"));
+                firstNonBlank(managed, properties, environment, "dsh.home_root", "mateclaw.agent.runtime.dsh.home-root", "MATECLAW_DSH_HOME_ROOT"),
+                firstNonBlank(managed, properties, environment, "dsh.reasoning_effort", "mateclaw.agent.runtime.dsh.reasoning-effort", "MATECLAW_DSH_REASONING_EFFORT"),
+                firstNonBlank(managed, properties, environment, "dsh.session_mode", "mateclaw.agent.runtime.dsh.session-mode", "MATECLAW_DSH_SESSION_MODE"));
     }
 
     private static List<String> patches(String value) {

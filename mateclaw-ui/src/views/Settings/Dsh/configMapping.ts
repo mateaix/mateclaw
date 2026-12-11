@@ -1,4 +1,6 @@
 export interface DshConfigForm {
+  reasoning_effort: string
+  session_mode: string
   profile: string
   patch_paths: string
   home_root: string
@@ -11,6 +13,8 @@ export interface DshConfigForm {
 }
 
 const MANAGED_KEYS = {
+  reasoning_effort: 'dsh.reasoning_effort',
+  session_mode: 'dsh.session_mode',
   profile: 'dsh.profile',
   patch_paths: 'dsh.patch_paths',
   home_root: 'dsh.home_root',
@@ -26,6 +30,8 @@ const FORM_FIELDS = Object.keys(MANAGED_KEYS) as Array<keyof DshConfigForm>
 
 export function createEmptyDshConfigForm(): DshConfigForm {
   return {
+    reasoning_effort: 'inherit',
+    session_mode: 'fresh',
     profile: 'sdk',
     patch_paths: '[]',
     home_root: '',    executable_path: '',
@@ -44,11 +50,15 @@ export function managedConfigToForm(
   for (const field of FORM_FIELDS) {
     form[field] = managed[MANAGED_KEYS[field]] ?? form[field]
   }
+  if (!form.reasoning_effort) form.reasoning_effort = 'inherit'
+  if (!form.session_mode) form.session_mode = 'fresh'
   if (form.api_key.startsWith('****')) form.api_key = ''
   return form
 }
 
 export function formToManagedConfig(form: DshConfigForm): Record<string, string> {
+  if (!['inherit', 'off', 'low', 'medium', 'high', 'max'].includes(form.reasoning_effort)) throw new Error('请选择有效的推理档位')
+  if (!['fresh', 'resume'].includes(form.session_mode)) throw new Error('请选择有效的会话模式')
   const patches: unknown = JSON.parse(form.patch_paths || '[]')
   if (!Array.isArray(patches) || patches.some(path => typeof path !== 'string' || !(/^(?:\/|[A-Za-z]:[\\/])/.test(path)))) {
     throw new Error('Patch 必须是绝对路径组成的 JSON 数组')

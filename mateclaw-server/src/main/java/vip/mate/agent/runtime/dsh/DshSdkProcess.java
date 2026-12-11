@@ -2,12 +2,25 @@ package vip.mate.agent.runtime.dsh;
 
 
 import java.util.concurrent.atomic.AtomicInteger;
-import com.fasterxml.jackson.databind.*;
-import java.io.*;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.BufferedWriter;
+import java.io.OutputStreamWriter;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.Reader;
+import java.io.InputStreamReader;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.*;
-import java.util.concurrent.*;
+import java.util.Map;
+import java.util.Set;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 /** Bounded line-delimited SDK transport. Synthetic tests do not certify a DSH release. */
 public final class DshSdkProcess implements AutoCloseable {
@@ -23,6 +36,9 @@ public final class DshSdkProcess implements AutoCloseable {
     private final StringBuilder stderr = new StringBuilder();
     private volatile boolean closed;
     private volatile boolean initialized;
+    private Map<String, Object> compatibility = Map.of();
+
+    public Map<String, Object> compatibility() { return compatibility; }
     private volatile IOException failure;
 
     public DshSdkProcess(Process process, ObjectMapper mapper, String secret) {
@@ -96,9 +112,28 @@ public final class DshSdkProcess implements AutoCloseable {
             if (frame.has("error")) throw new IOException("DSH_INITIALIZE_REJECTED: " + redact(frame.path("error").path("message").asText("runtime error"), secret));
             if (!"deepseek-harness-sdk-runtime".equals(frame.path("result").path("serverInfo").path("name").asText()))
                 throw new IOException("DSH_HANDSHAKE_IDENTITY_MISMATCH");
+            compatibility = DshSdkCompatibility.inspect(frame.path("result"));
             initialized = true;
             return frame.path("result");
         }
+    }
+
+    /** Resume never submits input and never creates a replacement session on failure. */
+    public void resume(String sessionId, Duration timeout) throws Exception {
+        if (!"COMPATIBLE".equals(compatibility.get("status"))) throw new IOException("DSH_RESUME_UNVERIFIED: use fresh session mode");
+        String id = "resume-" + UUID.randomUUID();
+        send("session/resume", id, Map.of("sessionId", sessionId));
+        long deadline = System.nanoTime() + bounded(timeout).toNanos();
+        while (System.nanoTime() < deadline) {
+            JsonNode frame = next(Duration.ofNanos(Math.max(1, deadline - System.nanoTime())));
+            if (id.equals(frame.path("id").asText())) {
+                if (frame.has("error")) throw new IOException("DSH_RESUME_REJECTED: " + redact(frame.path("error").path("message").asText("use fresh session mode"), secret));
+                return;
+            }
+            if (frame.has("method") && frame.has("id"))
+                send(Map.of("jsonrpc", "2.0", "id", frame.get("id"), "error", Map.of("code", -32601, "message", "Unsupported runtime request")));
+        }
+        throw new IOException("DSH_RESUME_TIMEOUT");
     }
 
     public JsonNode next(Duration timeout) throws Exception {

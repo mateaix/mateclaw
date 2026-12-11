@@ -90,7 +90,7 @@ public class DshRuntimeService implements AgentRuntimeProvider {
         String cwd = raw.workingDirectory();
         if (cwd == null || cwd.isBlank()) cwd = System.getProperty("user.dir");
         return new DshRuntimeConfiguration(raw.executablePath(), raw.cordisConfigPath(), cwd,
-                raw.baseUrl(), raw.modelName(), raw.apiKey(), raw.profile(), raw.patchPaths(), raw.homeRoot());
+                raw.baseUrl(), raw.modelName(), raw.apiKey(), raw.profile(), raw.patchPaths(), raw.homeRoot(), raw.reasoningEffort(), raw.sessionMode());
     }
 
     @Override
@@ -237,6 +237,7 @@ public class DshRuntimeService implements AgentRuntimeProvider {
             Process process = null;
             DshGenerationStore.Lease lease = null;
             DshSdkTurn turn = null;
+            DshSessionRecord sessionRecord = null;
             boolean answerDelivered = false;
             long sequence = 0;
             String credential = "";
@@ -272,15 +273,24 @@ public class DshRuntimeService implements AgentRuntimeProvider {
                         provider != null && provider.getApiKey() != null && !provider.getApiKey().isBlank(),
                         provider != null && provider.getBaseUrl() != null && !provider.getBaseUrl().isBlank());
                 DshLaunchSpec launch = DshLaunchSpec.create(configuration, agent.getWorkspaceId(), agent.getId(), session.workingDirectory());
+                launch.processBuilder(Map.of());
+                {
+                    sessionRecord = DshSessionRecord.open(launch.home(), conversationId, session.workingDirectory(),
+                            launch.command().toString() + ":revision=" + runtimeConfigService.revision() + ":" + Files.getLastModifiedTime(Path.of(configuration.executablePath())).toMillis(),
+                            !"resume".equals(configuration.sessionMode()));
+                    if ("resume".equals(configuration.sessionMode())) dshSessionId = sessionRecord.id();
+                }
                 Map<String, String> environment = childEnvironment(System.getenv(), session, configuration, provider);
                 modelEnvironment(environment, effectiveModelName, model, maxOutputTokens);
                 putIfPresent(environment, "MATECLAW_DSH_SYSTEM_PROMPT", agent.getSystemPrompt());
                 process = processSupervisor.start(launch, environment);
                 processRef.set(process);
                 if (process instanceof DshDockerProcess owned) {
+                    var retainedSession = sessionRecord;
                     var retainedLease = lease;
                     Process retainedProcess = process;
                     owned.afterCleanup(() -> {
+                        if (retainedSession != null) closeSession(retainedSession);
                         if (retainedLease != null) retainedLease.close();
                         processRef.compareAndSet(retainedProcess, null);
                     });
@@ -291,23 +301,31 @@ public class DshRuntimeService implements AgentRuntimeProvider {
                 if (cancelled.get()) throw new InterruptedException("DSH_CANCELLED");
                 try (DshSdkProcess sdk = new DshSdkProcess(process, objectMapper,
                         firstNonBlank(configuration.apiKey(), provider == null ? null : provider.getApiKey()))) {
-                    sdk.initialize(Map.of("cwd", session.workingDirectory().toString(),
-                            "provider", "deepseek-official", "model", effectiveModelName, "maxTokens", maxOutputTokens),
+                    sdk.initialize(initializeParams(configuration, session.workingDirectory(), effectiveModelName, maxOutputTokens,
+                            sink.contextView().getOrDefault("dsh.reasoning_effort", "inherit")),
                             Duration.ofMillis(initializeTimeoutMs));
                     sink.next(RuntimeEventProjector.project(RuntimeEvent.of(conversationId, sequence++,
                             RuntimeEventType.RUNTIME_READY, null, Map.of("runtimeProvider", "dsh"))));
+                    if ("resume".equals(configuration.sessionMode()) && !"COMPATIBLE".equals(sdk.compatibility().get("status")))
+                        throw new IOException("DSH_RESUME_UNVERIFIED: select fresh session mode");
+                    boolean restored = "resume".equals(configuration.sessionMode()) && sessionRecord.existing();
+                    if (restored) sdk.resume(dshSessionId, Duration.ofMillis(initializeTimeoutMs));
+                    String promptMessage = restored ? sink.contextView().getOrDefault("dsh.current_input", message) : message;
                     String promptId = "prompt-" + conversationId;
                     turn = new DshSdkTurn(dshSessionId, promptId);
                     DshSubagentEvents subagents = new DshSubagentEvents(dshSessionId);
                     boolean waitingForTree = false;
                     sdk.send("session/prompt", promptId, Map.of("sessionId", dshSessionId,
-                            "contentBlocks", List.of(Map.of("type", "text", "text", message))));
+                            "contentBlocks", List.of(Map.of("type", "text", "text", promptMessage))));
                     while (!turn.complete() && !sink.isCancelled()) {
                         JsonNode payload = sdk.next(Duration.ofMinutes(10));
                         if (payload.has("method") && payload.has("id")) {
                             sdk.send(errorResponse(payload.get("id"), -32601, "Unsupported runtime request"));
                             continue;
                         }
+                        if ("resume".equals(configuration.sessionMode()) && !sessionRecord.existing()
+                                && promptId.equals(payload.path("id").asText()) && !payload.has("error")
+                                && !payload.path("result").path("messageId").asText().isBlank()) sessionRecord.persist();
                         RuntimeEvent subagent = subagents.accept(conversationId, sequence, payload);
                         if (subagent != null) {
                             if (!waitingForTree && subagent.type() == RuntimeEventType.SUBAGENT_STARTED) {
@@ -346,6 +364,7 @@ public class DshRuntimeService implements AgentRuntimeProvider {
                         }
                     }
                 }
+                if (!(process instanceof DshDockerProcess) && sessionRecord != null) closeSession(sessionRecord);
                 if (cancelled.get()) throw new InterruptedException("DSH_CANCELLED");
                 if (!sink.isCancelled()) {
                     if (!answerDelivered && !turn.answer().isEmpty()) sink.next(RuntimeEventProjector.project(RuntimeEvent.of(
@@ -375,7 +394,13 @@ public class DshRuntimeService implements AgentRuntimeProvider {
                         sink.next(RuntimeEventProjector.project(RuntimeEvent.terminal(conversationId, 0, RuntimeEventType.CANCELLED, Map.of())));
                         sink.complete();
                     }
-                } else sink.error(new IllegalStateException("DSH runtime unavailable: " + DshSdkProcess.redact(error.getMessage(), credential)));
+                } else {
+                    if (!(process instanceof DshDockerProcess)) {
+                        cancelProcess(process);
+                        if (sessionRecord != null) closeSession(sessionRecord);
+                    }
+                    sink.error(new IllegalStateException("DSH runtime unavailable: " + DshSdkProcess.redact(error.getMessage(), credential)));
+                }
                 if (process != null && !(process instanceof DshDockerProcess)) process.destroyForcibly();
             } finally {
                 if (process instanceof DshDockerProcess owned) {
@@ -386,12 +411,17 @@ public class DshRuntimeService implements AgentRuntimeProvider {
                 } else {
                     try { cancelProcess(process); }
                     finally {
+                        if (sessionRecord != null) closeSession(sessionRecord);
                         if (process != null) processRef.compareAndSet(process, null);
                         if (lease != null) lease.close();
                     }
                 }
             }
         }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private static void closeSession(DshSessionRecord record) {
+        try { record.close(); } catch (IOException cleanup) { log.warn("[DSH] session lock cleanup failed", cleanup); }
     }
 
     /** Candidate checks deliberately bypass admission; the upgrade coordinator owns its gate. */
@@ -431,6 +461,7 @@ public class DshRuntimeService implements AgentRuntimeProvider {
     private Map<String, Object> healthCheck(DshRuntimeConfiguration configuration, boolean task, Path home) {
         long started = System.currentTimeMillis();
         Process process = null;
+        Map<String, Object> compatibility = Map.of();
         failedHealthCleanup.remove();
         try {
             retryPendingHealthCleanup();
@@ -447,10 +478,12 @@ public class DshRuntimeService implements AgentRuntimeProvider {
             process = processSupervisor.start(launch, environment);
             try (DshSdkProcess sdk = new DshSdkProcess(process, objectMapper,
                     firstNonBlank(configuration.apiKey(), provider == null ? null : provider.getApiKey()))) {
-                sdk.initialize(Map.of("cwd", cwd.toString(), "provider", "deepseek-official",
-                                "model", resolveModelName(configuration.modelName(), model),
-                                "maxTokens", task ? 64 : resolveMaxOutputTokens(model, windowProperties.getDefaultMaxInputTokens())),
+                sdk.initialize(initializeParams(configuration, cwd, resolveModelName(configuration.modelName(), model),
+                                task ? 64 : resolveMaxOutputTokens(model, windowProperties.getDefaultMaxInputTokens()), "inherit"),
                         Duration.ofMillis(initializeTimeoutMs));
+                compatibility = sdk.compatibility();
+                if ("resume".equals(configuration.sessionMode()) && !"COMPATIBLE".equals(compatibility.get("status")))
+                    throw new IOException("DSH_RESUME_UNVERIFIED: select fresh session mode");
                 if (task) {
                     String id = UUID.randomUUID().toString();
                     DshSdkTurn turn = new DshSdkTurn(id, "health-prompt");
@@ -468,7 +501,10 @@ public class DshRuntimeService implements AgentRuntimeProvider {
             return Map.of("success", true, "kind", task ? "task" : "handshake",
                     "message", task ? "SDK model task completed" : "SDK initialize handshake completed",
                     "checkedAt", Instant.now().toString(), "durationMs", System.currentTimeMillis() - started,
-                    "versionStatus", "UNVERIFIED_VERSION");
+                    "versionStatus", "UNVERIFIED_VERSION", "compatibility", compatibility,
+                    "effectiveParameters", initializeParams(configuration, Path.of(configuration.workingDirectory()),
+                            resolveModelName(configuration.modelName(), resolveModel(configuration.modelName())),
+                            task ? 64 : resolveMaxOutputTokens(resolveModel(configuration.modelName()), windowProperties.getDefaultMaxInputTokens()), "inherit"));
         } catch (Exception error) {
             if (process instanceof DshDockerProcess owned && !owned.cleanupConfirmed()) {
                 pendingHealthCleanup.add(owned);
@@ -558,6 +594,20 @@ public class DshRuntimeService implements AgentRuntimeProvider {
         environment.put("MATECLAW_DSH_MODEL", modelName);
         environment.put("MATECLAW_DSH_CONTEXT_WINDOW", Integer.toString(window));
         environment.put("MATECLAW_DSH_MAX_TOKENS", Integer.toString(output));
+    }
+
+    static Map<String, Object> initializeParams(DshRuntimeConfiguration config, Path cwd, String model, int maxTokens, String requestedEffort) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("cwd", cwd.toString());
+        params.put("provider", "deepseek-official");
+        params.put("model", model);
+        params.put("maxTokens", maxTokens);
+        String effort = requestedEffort == null || requestedEffort.isBlank() || "inherit".equals(requestedEffort)
+                ? config.reasoningEffort() : requestedEffort;
+        if (!List.of("inherit", "off", "low", "medium", "high", "max").contains(effort))
+            throw new IllegalArgumentException("DSH_REASONING_INVALID");
+        if (!"inherit".equals(effort)) params.put("reasoningEffort", effort);
+        return params;
     }
 
     static String normalizeBaseUrl(String url) {

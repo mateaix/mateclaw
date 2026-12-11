@@ -15,6 +15,8 @@ describe('DSH managed configuration mapping', () => {
       'dsh.model_name': 'deepseek-chat',
       'dsh.api_key': 'plain-test-key',
     })).toEqual({
+      reasoning_effort: 'inherit',
+      session_mode: 'fresh',
       profile: 'sdk',
       patch_paths: '[]',
       home_root: '',
@@ -34,6 +36,8 @@ describe('DSH managed configuration mapping', () => {
 
   it('maps every settings form field to the canonical backend key', () => {
     const payload = formToManagedConfig({
+      reasoning_effort: 'inherit',
+      session_mode: 'fresh',
       profile: 'sdk',
       patch_paths: '["/tmp/my patch.yml"]',
       home_root: '/tmp/dsh-home',
@@ -46,6 +50,8 @@ describe('DSH managed configuration mapping', () => {
     })
 
     expect(payload).toEqual({
+      'dsh.reasoning_effort': 'inherit',
+      'dsh.session_mode': 'fresh',
       'dsh.profile': 'sdk',
       'dsh.patch_paths': '["/tmp/my patch.yml"]',
       'dsh.home_root': '/tmp/dsh-home',
@@ -66,4 +72,19 @@ it('rejects patch lists that are not JSON arrays of absolute paths', () => {
   expect(() => formToManagedConfig(form)).toThrow()
   form.patch_paths = '{}'
   expect(() => formToManagedConfig(form)).toThrow()
+})
+
+
+it('persists runtime continuity settings and retains safe legacy defaults', () => {
+  const form = createEmptyDshConfigForm()
+  expect(form.session_mode).toBe('fresh')
+  expect(form.reasoning_effort).toBe('inherit')
+  const restored = managedConfigToForm({ 'dsh.session_mode': 'resume', 'dsh.reasoning_effort': 'high' })
+  expect(formToManagedConfig(restored)).toMatchObject({ 'dsh.session_mode': 'resume', 'dsh.reasoning_effort': 'high' })
+})
+
+
+it('uses safe defaults for empty fields returned by an older managed configuration', () => {
+  expect(managedConfigToForm({ 'dsh.session_mode': '', 'dsh.reasoning_effort': '' }))
+    .toMatchObject({ session_mode: 'fresh', reasoning_effort: 'inherit' })
 })

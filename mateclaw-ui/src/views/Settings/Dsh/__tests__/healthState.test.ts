@@ -53,7 +53,7 @@ it('renders only the server catalog and keeps an installed catalog version selec
   const host = document.createElement('div'); document.body.append(host)
   const app = createApp(DshSettings); app.mount(host); unmount = () => app.unmount()
   await flush()
-  const select = host.querySelector('select')!
+  const select = host.querySelector<HTMLSelectElement>('.version-field select')!
   expect([...select.options].map(item => item.value)).toEqual(['0.2.1-rc.2', '0.2.0-rc.1'])
   expect(select.value).toBe('0.2.0-rc.1')
 })
@@ -75,7 +75,7 @@ it('selects the recommended release for a fresh installation', async () => {
   const host = document.createElement('div'); document.body.append(host)
   const app = createApp(DshSettings); app.mount(host); unmount = () => app.unmount()
   await flush()
-  expect(host.querySelector('select')!.value).toBe('stable')
+  expect(host.querySelector<HTMLSelectElement>('.version-field select')!.value).toBe('stable')
 })
 
 it('preserves unsaved configuration and blocks checks against stale settings', async () => {
@@ -132,7 +132,7 @@ it('adds an official npm version, selects it, and installs with the current revi
   const add = [...host.querySelectorAll('button')].find(item => item.textContent === '添加版本')
   expect(add).toBeDefined(); add!.click(); await flush()
   expect(api.addVersion).toHaveBeenCalledWith('0.2.3-alpha.4')
-  expect(host.querySelector('select')!.value).toBe('0.2.3-alpha.4')
+  expect(host.querySelector<HTMLSelectElement>('.version-field select')!.value).toBe('0.2.3-alpha.4')
   ;[...host.querySelectorAll('button')].find(item => item.textContent === '安装 / 升级所选版本')!.click(); await flush()
   expect(api.install).toHaveBeenCalledWith({targetVersion:'0.2.3-alpha.4',expectedRevision:'rev-42',idempotencyKey:expect.any(String)})
   expect(host.textContent).toContain('官方 npm')
@@ -237,4 +237,27 @@ it('keeps saves locked while a polled completion refreshes runtime paths and aft
   expect(save.disabled).toBe(false)
   ;[...host.querySelectorAll('button')].find(item => item.textContent === '高级配置')!.click(); await nextTick()
   expect([...host.querySelectorAll('label')].find(item => item.textContent === '可执行文件')!.querySelector('input')!.value).toBe('/new/dsh')
+})
+
+it('saves frontend reasoning and recovery choices and explains protocol diagnostics', async () => {
+  api.status.mockReset()
+  api.status.mockResolvedValue({ data: { state: 'READY', installed: true, config: {}, managed: {}, handshake: {
+    success: true, compatibility: { status: 'COMPATIBLE', protocolVersion: '0.0.1' },
+    effectiveParameters: { model: 'configured-model', maxTokens: 2048, reasoningEffort: 'high' },
+  } } })
+  api.saveConfig.mockResolvedValue({ data: {} })
+  const host = document.createElement('div'); document.body.append(host)
+  const app = createApp(DshSettings); app.mount(host); unmount = () => app.unmount()
+  await flush()
+  for (const [label, value] of [['推理档位', 'high'], ['会话模式', 'resume']]) {
+    const select = [...host.querySelectorAll('label')].find(item => item.textContent?.startsWith(label))!.querySelector('select')!
+    select.value = value; select.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  await nextTick()
+  ;[...host.querySelectorAll('button')].find(item => item.textContent === '保存配置')!.click()
+  await flush()
+  expect(api.saveConfig).toHaveBeenCalledWith(expect.objectContaining({ 'dsh.reasoning_effort': 'high', 'dsh.session_mode': 'resume' }))
+  expect(host.textContent).toContain('SDK 协议：0.0.1')
+  expect(host.textContent).toContain('configured-model')
+  expect(host.textContent).toContain('2048')
 })

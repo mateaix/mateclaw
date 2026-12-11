@@ -1,5 +1,6 @@
 package vip.mate.agent;
 
+import vip.mate.agent.runtime.RuntimeEventStreamAdapter;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -435,9 +436,13 @@ public class AgentService {
                             () -> runtimeCoordinator.start(dshAgent, convId, convId,
                                     dshAgent.getModelName(), dshWorkingDirectory(dshAgent),
                                     dshWorkingDirectory(dshAgent)),
-                            connection -> vip.mate.agent.runtime.RuntimeEventStreamAdapter.adapt(
+                            connection -> RuntimeEventStreamAdapter.adapt(
                                     connection.prompt(dshConversationHistory.enrich(
-                                            convId, message, msg, origin))),
+                                            convId, message, msg, origin))
+                                            .contextWrite(context -> context.put("dsh.current_input", msg)
+                                                    .put("dsh.reasoning_effort", thinkingLevel != null && !thinkingLevel.isBlank()
+                                                            ? thinkingLevel : dshAgent.getDefaultThinkingLevel() == null
+                                                                    ? "inherit" : dshAgent.getDefaultThinkingLevel()))),
                             connection -> connection.close()),
                     StreamDelta::content, origin != null ? origin : ChatOrigin.EMPTY,
                     thinkingLevel != null && !thinkingLevel.isBlank() ? thinkingLevel : dshAgent.getDefaultThinkingLevel());

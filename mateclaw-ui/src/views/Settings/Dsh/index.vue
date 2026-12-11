@@ -31,8 +31,11 @@
           <label v-if="advanced"><span>工作目录</span><input :disabled="runtimeLocked" v-model="form.working_directory" placeholder="/path/to/workspace" /></label>
           <label><span>DeepSeek Base URL</span><input :disabled="runtimeLocked" v-model="form.base_url" placeholder="https://api.deepseek.com/anthropic" /></label>
           <label><span>模型</span><input :disabled="runtimeLocked" v-model="form.model_name" placeholder="deepseek-v4-flash" /></label>
+          <label><span>推理档位</span><select :disabled="runtimeLocked" v-model="form.reasoning_effort"><option value="inherit">继承当前会话设置 / 运行时默认</option><option value="off">关闭（需模型支持）</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="max">最高（需模型支持）</option></select></label>
+          <label><span>会话模式</span><select :disabled="runtimeLocked" v-model="form.session_mode"><option value="fresh">兼容模式 · 每轮新会话</option><option value="resume">恢复模式 · 保留原生上下文</option></select></label>
           <label><span>API Key</span><input :disabled="runtimeLocked" v-model="form.api_key" type="password" autocomplete="new-password" placeholder="留空表示保持当前值" /></label>
         </div>
+        <p class="muted-note">推理档位优先使用聊天中选择的档位；继承时由运行时决定。恢复模式在下次提问时连接同一会话，不会自动重发中断的消息；失败时请查看提示或切回兼容模式。配置修订或升级回滚后需在兼容模式运行一轮再开启恢复，避免沿用过期上下文。兼容模式运行过的会话再次开启恢复时，将创建新的原生会话。</p>
         <p v-if="dirty" class="muted-note">有未保存的修改，请先保存，再安装、添加版本、回滚、检测或启用。</p><div class="actions"><button class="btn-secondary" :disabled="busy || runtimeLocked" @click="save">保存配置</button><button class="btn-primary" :disabled="busy || runtimeLocked" @click="saveAndTest">保存并检测</button><button class="btn-secondary" :disabled="busy || runtimeLocked || dirty" @click="verify">验证配置</button></div>
       </div>
 
@@ -85,6 +88,8 @@
 
       <div class="settings-card diagnostics-card">
         <div class="card-heading"><div><h3>检测结果</h3><p>敏感信息只显示是否已配置。</p></div></div>
+        <p v-if="status.handshake?.compatibility" class="muted-note" role="status">SDK 协议：{{ status.handshake.compatibility.protocolVersion }} · {{ status.handshake.compatibility.status === 'COMPATIBLE' ? '基础协议兼容（恢复能力在使用时验证）' : '旧版协议未验证，请使用兼容模式' }}。握手通过不等于真实模型任务通过。</p>
+        <p v-if="status.handshake?.effectiveParameters" class="muted-note">检测模型：{{ status.handshake.effectiveParameters.model }} · 输出上限：{{ status.handshake.effectiveParameters.maxTokens }} · 推理档位：{{ status.handshake.effectiveParameters.reasoningEffort || '运行时默认' }}</p>
         <dl><div><dt>文件检查</dt><dd>{{ checkLabel(status.fileCheck) }}</dd></div><div><dt>SDK 握手</dt><dd>{{ checkLabel(status.handshake) }}</dd></div><div><dt>模型任务</dt><dd>{{ checkLabel(status.taskCheck) }}</dd></div><div><dt>状态</dt><dd>{{ stateLabel }}</dd></div><div><dt>可执行文件</dt><dd>{{ status.config?.executablePath || '未配置' }}</dd></div><div><dt>工作目录</dt><dd>{{ status.config?.workingDirectory || '未配置' }}</dd></div><div><dt>API Key</dt><dd>{{ status.config?.apiKeyConfigured ? '已配置' : '未配置' }}</dd></div></dl>
       </div>
     </template>
@@ -104,7 +109,7 @@ import {
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
-interface Check { success?: boolean; message?: string }
+interface Check { success?: boolean; message?: string; compatibility?: { status?: string; protocolVersion?: string; sessionResume?: string }; effectiveParameters?: { model?: string; maxTokens?: number; reasoningEffort?: string } }
 interface Release { version: string; channel?: string; nodeRange?: string; source?: string }
 interface DshStatus { state?: string; readiness?: string; installed: boolean; enabled: boolean; config: { apiKeyConfigured?: boolean; executablePath?: string; workingDirectory?: string }; managed?: Record<string, string>; configRevision?: string; activeVersion?: string; activeGeneration?: string; recommendedVersion?: string; catalog?: Release[]; fileCheck?: Check; handshake?: Check; taskCheck?: Check; artifactManifestConfigured?: boolean }
 type Operation = Record<string, any>

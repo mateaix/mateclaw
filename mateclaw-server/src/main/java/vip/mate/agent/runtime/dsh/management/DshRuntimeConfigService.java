@@ -18,7 +18,7 @@ public class DshRuntimeConfigService {
     private static final String[] MANAGED_KEYS = {
             "dsh.executable_path", "dsh.cordis_config_path", "dsh.working_directory",
             "dsh.base_url", "dsh.model_name", SystemSettingService.DSH_API_KEY_KEY,
-            "dsh.profile", "dsh.patch_paths", "dsh.home_root"
+            "dsh.profile", "dsh.patch_paths", "dsh.home_root", "dsh.reasoning_effort", "dsh.session_mode"
     };
 
     private final SystemSettingService settings;
@@ -31,6 +31,11 @@ public class DshRuntimeConfigService {
     private String patchPaths = "[]";
     @Value("${mateclaw.agent.runtime.dsh.home-root:}")
     private String homeRoot = "";
+
+    @Value("${mateclaw.agent.runtime.dsh.reasoning-effort:inherit}")
+    private String reasoningEffort = "inherit";
+    @Value("${mateclaw.agent.runtime.dsh.session-mode:fresh}")
+    private String sessionMode = "fresh";
 
     public DshGenerationStore generations() { return generations; }
     public String revision() { return generations == null ? "0" : generations.revision(); }
@@ -66,6 +71,10 @@ public class DshRuntimeConfigService {
         }
         Map<String, String> active = generations == null ? Map.of() : generations.activeValues();
         managed.putAll(active);
+        if (!active.isEmpty()) {
+            managed.put("dsh.reasoning_effort", active.getOrDefault("dsh.reasoning_effort", "inherit"));
+            managed.put("dsh.session_mode", active.getOrDefault("dsh.session_mode", "fresh"));
+        }
         managed.putAll(submitted);
         if (managed.get("dsh.home_root") == null || managed.get("dsh.home_root").isBlank()) {
             if (!homeRoot.isBlank()) managed.put("dsh.home_root", homeRoot);
@@ -73,13 +82,15 @@ public class DshRuntimeConfigService {
         }
         Map<String, String> runtimeProperties = new LinkedHashMap<>(properties);
         runtimeProperties.put("mateclaw.agent.runtime.dsh.profile", profile);
+        runtimeProperties.put("mateclaw.agent.runtime.dsh.reasoning-effort", reasoningEffort);
+        runtimeProperties.put("mateclaw.agent.runtime.dsh.session-mode", sessionMode);
         runtimeProperties.put("mateclaw.agent.runtime.dsh.patch-paths", patchPaths);
         DshRuntimeConfiguration resolved = DshRuntimeConfigResolver.resolve(managed,
                 active.isEmpty() ? runtimeProperties : Map.of(), active.isEmpty() ? System.getenv() : Map.of());
         String workingDirectory = resolved.workingDirectory();
         if (workingDirectory == null || workingDirectory.isBlank()) workingDirectory = System.getProperty("user.dir");
         return new DshRuntimeConfiguration(resolved.executablePath(), resolved.cordisConfigPath(), workingDirectory,
-                resolved.baseUrl(), resolved.modelName(), resolved.apiKey(), resolved.profile(), resolved.patchPaths(), resolved.homeRoot());
+                resolved.baseUrl(), resolved.modelName(), resolved.apiKey(), resolved.profile(), resolved.patchPaths(), resolved.homeRoot(), resolved.reasoningEffort(), resolved.sessionMode());
     }
 
     public Map<String, String> managedValues() {
@@ -123,6 +134,8 @@ public class DshRuntimeConfigService {
             snapshot.put("dsh.model_name", current.modelName() == null ? "" : current.modelName());
             snapshot.put("dsh.api_key", current.apiKey() == null ? "" : current.apiKey());
             snapshot.put("dsh.profile", current.profile());
+            snapshot.put("dsh.reasoning_effort", current.reasoningEffort());
+            snapshot.put("dsh.session_mode", current.sessionMode());
             snapshot.put("dsh.home_root", current.homeRoot());
             try { snapshot.put("dsh.patch_paths", new ObjectMapper().writeValueAsString(current.patchPaths())); }
             catch (Exception error) { throw new IllegalArgumentException("Invalid DSH patches", error); }
@@ -137,6 +150,8 @@ public class DshRuntimeConfigService {
         save(values, "dsh.profile");
         save(values, "dsh.patch_paths");
         save(values, "dsh.home_root");
+        save(values, "dsh.reasoning_effort");
+        save(values, "dsh.session_mode");
         String apiKey = values.get(SystemSettingService.DSH_API_KEY_KEY);
         if (apiKey != null && !apiKey.isBlank() && !apiKey.startsWith("****")) {
             settings.saveString(SystemSettingService.DSH_API_KEY_KEY, apiKey.trim(), "DeepSeek API key for DSH");

@@ -449,6 +449,8 @@ public class DshUpgradeService {
         values.put("dsh.model_name", c.modelName());
         values.put("dsh.api_key", c.apiKey());
         values.put("dsh.profile", c.profile());
+        values.put("dsh.reasoning_effort", c.reasoningEffort());
+        values.put("dsh.session_mode", c.sessionMode());
         values.put("dsh.patch_paths", mapper.writeValueAsString(c.patchPaths()));
         values.put("dsh.home_root", c.homeRoot());
         values.replaceAll((k, v) -> v == null ? "" : v);

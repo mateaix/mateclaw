@@ -16,7 +16,12 @@ public record DshRuntimeConfiguration(
         String apiKey,
         String profile,
         List<String> patchPaths,
-        String homeRoot) {
+        String homeRoot, String reasoningEffort, String sessionMode) {
+
+    public DshRuntimeConfiguration(String executablePath, String cordisConfigPath, String workingDirectory,
+            String baseUrl, String modelName, String apiKey, String profile, List<String> patchPaths, String homeRoot) {
+        this(executablePath, cordisConfigPath, workingDirectory, baseUrl, modelName, apiKey, profile, patchPaths, homeRoot, "inherit", "fresh");
+    }
 
     public DshRuntimeConfiguration(String executablePath, String cordisConfigPath, String workingDirectory,
                                    String baseUrl, String modelName, String apiKey) {
@@ -25,6 +30,11 @@ public record DshRuntimeConfiguration(
     }
 
     public DshRuntimeConfiguration {
+        reasoningEffort = reasoningEffort == null || reasoningEffort.isBlank() ? "inherit" : reasoningEffort;
+        sessionMode = sessionMode == null || sessionMode.isBlank() ? "fresh" : sessionMode;
+        if (!List.of("inherit", "off", "low", "medium", "high", "max").contains(reasoningEffort))
+            throw new IllegalArgumentException("DSH_REASONING_INVALID");
+        if (!List.of("fresh", "resume").contains(sessionMode)) throw new IllegalArgumentException("DSH_SESSION_MODE_INVALID");
         executablePath = executablePath == null ? "" : executablePath;
         cordisConfigPath = cordisConfigPath == null ? "" : cordisConfigPath;
         profile = profile == null || profile.isBlank() ? "sdk" : profile;
@@ -45,6 +55,8 @@ public record DshRuntimeConfiguration(
     public Map<String, Object> publicStatus() {
         Map<String, Object> status = new LinkedHashMap<>();
         status.put("profile", profile);
+        status.put("reasoningEffort", reasoningEffort);
+        status.put("sessionMode", sessionMode);
         status.put("patchPaths", patchPaths);
         status.put("homeRoot", homeRoot);
         status.put("versionStatus", "UNVERIFIED_VERSION");
