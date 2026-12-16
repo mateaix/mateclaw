@@ -516,6 +516,10 @@ public class DshRuntimeService implements AgentRuntimeProvider {
         }
     }
 
+    public Path configuredWorkingDirectory() {
+        return Path.of(runtimeConfig().workingDirectory()).toAbsolutePath().normalize();
+    }
+
     static Path resolveWorkingDirectory(RuntimeSession session, DshRuntimeConfiguration configuration) {
         if (session != null && session.workingDirectory() != null) {
             return session.workingDirectory().toAbsolutePath().normalize();

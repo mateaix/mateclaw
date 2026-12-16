@@ -819,7 +819,7 @@ public class AgentService {
     }
 
     private Path dshWorkingDirectory(AgentEntity agent) {
-        String configured = System.getenv().getOrDefault("DSH_CWD", System.getProperty("user.dir"));
+        String configured = dshRuntimeService.configuredWorkingDirectory().toString();
         if (agent.getWorkspaceBasePath() != null && !agent.getWorkspaceBasePath().isBlank()) {
             configured = agent.getWorkspaceBasePath().trim();
         }
