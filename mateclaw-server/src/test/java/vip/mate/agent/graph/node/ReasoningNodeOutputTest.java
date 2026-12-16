@@ -349,6 +349,38 @@ class ReasoningNodeOutputTest {
         }
     }
 
+    @Test
+    void byteCountsAndEnglishUnitPrefixesDoNotRequestLongFormOutput() {
+        for (String request : List.of("文件大小，42049 字节", "42049字节", "写入42049字节的数据",
+                "文件大小，一万字节", "写入一万字节", "Generate 10000 wordsmith entries")) {
+            assertTrue(ReasoningNode.requestedLongFormChars(request).isEmpty(), request);
+        }
+        assertEquals(42049, ReasoningNode.requestedLongFormChars("请写42049字的小说").orElseThrow());
+        assertEquals(10000, ReasoningNode.requestedLongFormChars("Write 10000 words.").orElseThrow());
+    }
+
+    @Test
+    void injectedMemoryCannotDefineTheCurrentOutputLength() {
+        String memory = "<memory-context>\n文件大小，42049 字节。请写一万字小说。\n</memory-context>\n";
+        assertTrue(ReasoningNode.requestedLongFormChars(memory + "请简短回答有哪些技能").isEmpty());
+        assertEquals(3000, ReasoningNode.requestedLongFormChars(memory + "请写3000字报告").orElseThrow());
+    }
+
+    @Test
+    void memoryByteMetadataDoesNotForceAnotherModelCall() throws Exception {
+        String answer = "我可以帮助你查询资料和编写报告。";
+        when(streamingHelper.streamCall(any(), any(), anyString(), anyString())).thenReturn(
+                new NodeStreamingChatHelper.StreamResult(answer, "", new AssistantMessage(answer),
+                        List.of(), false, 100, 100));
+        Map<String, Object> state = baseStateMap();
+        state.put(USER_MESSAGE, "<memory-context>\n文件大小，42049 字节\n</memory-context>\n请简短回答有哪些技能");
+        state.put(MAX_ITERATIONS, 30);
+        Map<String, Object> output = createNode().apply(new RunState(state));
+        assertEquals(false, output.get(CONTINUE_REASONING));
+        assertEquals(answer, output.get(FINAL_ANSWER));
+        verify(streamingHelper, times(1)).streamCall(any(), any(), anyString(), anyString());
+    }
+
     private static ToolCallback mockTool(String name) {
         ToolCallback callback = mock(ToolCallback.class);
         org.springframework.ai.tool.definition.ToolDefinition definition =

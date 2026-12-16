@@ -122,9 +122,9 @@ public class ReasoningNode implements NodeAction {
 
     private static final int LONG_FORM_MIN_REQUEST_CHARS = 3_000;
     private static final Pattern ARABIC_CHAR_COUNT_PATTERN = Pattern.compile(
-            "(\\d{1,3}(?:[,，]\\d{3})+|\\d+(?:\\.\\d+)?)\\s*(万|千|k|K)?\\s*(字|字符|中文字|汉字|word|words)");
+            "(\\d{1,3}(?:[,，]\\d{3})+|\\d+(?:\\.\\d+)?)\\s*(万|千|k|K)?\\s*((?:中文字|汉字|字符|字)(?!节)|words?\\b)");
     private static final Pattern CHINESE_TEN_THOUSAND_CHARS_PATTERN = Pattern.compile(
-            "(一万|1万|十千)\\s*(字|字符|中文字|汉字)");
+            "(一万|1万|十千)\\s*((?:中文字|汉字|字符|字)(?!节))");
     private static final Pattern OUTPUT_LENGTH_INTENT_PATTERN = Pattern.compile(
             "(?i)(?:写|撰写|创作|扩写|续写)[^\\n]{0,48}$|"
             + "(?:^|[:：\\s])(?:请帮我|请为我|请|帮我|为我|给我|麻烦|需要|务必|必须|希望)?"
@@ -242,6 +242,8 @@ public class ReasoningNode implements NodeAction {
     }
 
     static OptionalInt requestedLongFormChars(String userMessage) {
+        // Recalled context is evidence, never a writing-length instruction.
+        userMessage = currentUserRequest(userMessage);
         if (userMessage == null || userMessage.isBlank()) {
             return OptionalInt.empty();
         }
