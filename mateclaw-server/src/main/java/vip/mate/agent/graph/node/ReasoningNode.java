@@ -136,7 +136,7 @@ public class ReasoningNode implements NodeAction {
             "(?i)^(?:要求|全文(?:字数|长度)?|字数|长度|篇幅|length|word count)\\s*[:：]?\\s*"
             + "(?:约|大约|为|是|至少|不少于|不低于|about|around|at least)?\\s*$");
     private static final Pattern LENGTH_CEILING_PATTERN = Pattern.compile(
-            "(?i)(?:不超过|不能超过|不要超过|最多|至多|少于|小于|\\bno more than|\\bat most|\\bless than|\\bunder|\\bup to|\\bmaximum)\\s*$");
+            "(?i)(?:不超过|不能超过|不要超过|最多|至多|(?<!不)少于|小于|\\bno more than|\\bat most|\\bless than|\\bunder|\\bup to|\\bmaximum)\\s*$");
     private static final Pattern EXPLICIT_ARTIFACT_REQUEST_PATTERN = Pattern.compile(
             "(?i)(word|docx|pdf|pptx|xlsx|markdown|\\bmd\\b|下载|附件|文档|文件|保存|落盘|导出)");
     private static final List<String> ARTIFACT_DELIVERY_TOOL_PREFIXES = List.of(
@@ -334,6 +334,9 @@ public class ReasoningNode implements NodeAction {
         return (draft != null ? draft : "") + (currentContent != null ? currentContent : "");
     }
 
+    private static final Pattern PREMATURE_END = Pattern.compile(
+            "(?im)^(?:[\\h*#_（(【]*+)(?:全文完|全书完|全劇終|全剧终|THE END)[\\h*_)）】。.!！]*+\\s*+\\z");
+
     private static boolean shouldContinueLongForm(String userMessage, String longFormDraft,
                                                   String currentContent, int iteration, int maxIterations) {
         OptionalInt requested = requestedLongFormChars(userMessage);
@@ -353,8 +356,9 @@ public class ReasoningNode implements NodeAction {
         return new UserMessage("""
                 [Runtime long-form continuation]
                 用户明确要求长篇输出，目标约 %d 字；目前累计约 %d 字，尚未达到目标。
+                还需约 %d 字。请补充尚未展开的情节或细节，达到目标后再按原要求收尾，结束标记只在最后出现一次。
                 请从上一段结尾自然继续写，不要重写开头，不要总结，不要说明原因，直接续写正文。
-                """.formatted(requested, written));
+                """.formatted(requested, written, requested - written));
     }
 
     /**
@@ -946,6 +950,7 @@ public class ReasoningNode implements NodeAction {
         // and citation repairs cannot leak before the final publication boundary.
         boolean holdContent = bufferedCandidate || finalizationCoordinator != null
                 && accessor.sourceEvidenceLedger().hasEvidence();
+        boolean stageLongForm = !holdContent && requestedLongFormChars(accessor.userMessage()).isPresent();
         var projectedFacts = bufferedCandidate ? accessor.actionExecutionLedger()
                 .projectAnswerFacts(Math.min(2000,Math.max(256, loopContextWindowTokens() / 8))) : null;
         if (projectedFacts != null && !projectedFacts.coreFactsFit()) {
@@ -1080,7 +1085,7 @@ public class ReasoningNode implements NodeAction {
                         NodeStreamingChatHelper.ErrorType.PROMPT_TOO_LONG, false, 0, 0, 0));
             } else {
                 nextLlmCallCount++;
-                result = mergeCandidateUsage(result, callCandidate(holdContent, prompt, conversationId, "reasoning"));
+                result = mergeCandidateUsage(result, callCandidate(holdContent || stageLongForm, prompt, conversationId, "reasoning"));
             }
 
             boolean payloadRecovery = !promptOverflow && result.isPayloadTooLarge();
@@ -1094,7 +1099,7 @@ public class ReasoningNode implements NodeAction {
                     retryMessages.addAll(reduced);
                     Prompt retryPrompt = new Prompt(retryMessages, prompt.getOptions());
                     nextLlmCallCount++;
-                    result = mergeCandidateUsage(result, callCandidate(holdContent, retryPrompt, conversationId, "reasoning_payload_retry"));
+                    result = mergeCandidateUsage(result, callCandidate(holdContent || stageLongForm, retryPrompt, conversationId, "reasoning_payload_retry"));
                     messages = reduced;
                     promptMessages = retryMessages;
                 }
@@ -1191,7 +1196,7 @@ public class ReasoningNode implements NodeAction {
                             return retryBudgetStop(state, nextLlmCallCount - 1, result);
                         }
                         localPromptRejected = false;
-                        result = mergeCandidateUsage(result, callCandidate(holdContent, retryPrompt, conversationId, "reasoning_compact_retry"));
+                        result = mergeCandidateUsage(result, callCandidate(holdContent || stageLongForm, retryPrompt, conversationId, "reasoning_compact_retry"));
                         // Later nudges must use the history actually sent here.
                         messages = compactedMessages;
                         promptMessages = retryPromptMessages;
@@ -1258,7 +1263,7 @@ public class ReasoningNode implements NodeAction {
                 }
                 Prompt nudgePrompt = nudgeContext.prompt();
                 nextLlmCallCount++;
-                result = mergeCandidateUsage(result, callCandidate(holdContent, nudgePrompt, conversationId, "reasoning_empty_retry"));
+                result = mergeCandidateUsage(result, callCandidate(holdContent || stageLongForm, nudgePrompt, conversationId, "reasoning_empty_retry"));
                 messages = nudgeHistory;
                 promptMessages = nudgedMessages;
             }
@@ -1320,6 +1325,12 @@ public class ReasoningNode implements NodeAction {
 
         // ======= 处理 StreamResult =======
 
+        // Preserve live delivery on exits that bypass normal paragraph publication.
+        if (stageLongForm && (result.stopped() || result.isOutputTokenLimit() || result.hasFatalError()
+                || result.hasToolCalls() || isRuntimeErrorPlaceholder(result.text())
+                || (result.partial() && "content_repetition".equals(result.errorMessage())))) {
+            streamingHelper.broadcastContent(conversationId, result.text());
+        }
         if (holdContent && (result.stopped() || result.partial() || result.isOutputTokenLimit()
                 || finalizationCoordinator.stopped(conversationId))) {
             return reasonOutput().finalAnswer(result.stopped() || finalizationCoordinator.stopped(conversationId)
@@ -1635,6 +1646,11 @@ public class ReasoningNode implements NodeAction {
             }
             if (!waitingForUser && shouldContinueLongForm(accessor.userMessage(), accessor.longFormDraft(), content,
                     accessor.iterationCount(), accessor.maxIterations())) {
+                // Only remove standalone endings on nonterminal chunks. Keep quoted prose intact.
+                String body = PREMATURE_END.matcher(content == null ? "" : content).replaceFirst("");
+                boolean ended = !Objects.equals(body, content);
+                if (ended) content = body;
+                if (stageLongForm) streamingHelper.broadcastContent(conversationId, content);
                 String accumulatedDraft = appendLongFormChunk(accessor.longFormDraft(), content);
                 int written = accumulatedDraft.length();
                 int requested = requestedLongFormChars(accessor.userMessage()).orElse(0);
@@ -1650,7 +1666,8 @@ public class ReasoningNode implements NodeAction {
                         .finalAnswer("")
                         .longFormDraft(accumulatedDraft)
                         .clearFinishReason()
-                        .messages(List.of((Message) result.assistantMessage(), continuation))
+                        .messages(List.of(ended ? result.assistantMessage().mutate().content(content).build()
+                                : result.assistantMessage(), continuation))
                         .currentPhase("reasoning")
                         .streamedContent(holdContent ? "" : (content != null ? content : ""))
                         .streamedThinking(result.thinking())
@@ -1791,6 +1808,7 @@ public class ReasoningNode implements NodeAction {
                         .contentStreamed(false).finishReason(FinishReason.STOPPED)
                         .llmCallCount(nextLlmCallCount).mergeUsage(state,result).build();
             }
+            if (stageLongForm) streamingHelper.broadcastContent(conversationId, content);
             return reasonOutput()
                     .needsToolCall(false)
                     .shouldSummarize(false)

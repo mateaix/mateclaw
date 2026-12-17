@@ -119,7 +119,7 @@ class ReasoningNodeOutputTest {
                 .build();
         NodeStreamingChatHelper.StreamResult result = new NodeStreamingChatHelper.StreamResult(
                 "我将生成文档", "", assistant, List.of(toolCall), true, 100, 50);
-        when(streamingHelper.streamCall(any(), any(), anyString(), anyString())).thenReturn(result);
+        when(streamingHelper.streamCallBufferedContent(any(), any(), anyString(), anyString())).thenReturn(result);
 
         Map<String, Object> state = baseStateMap();
         state.put(USER_MESSAGE, "帮我写个 5000 字的玄幻短篇小说，角色和剧情都你自己编。");
@@ -173,7 +173,7 @@ class ReasoningNodeOutputTest {
         NodeStreamingChatHelper.StreamResult result = new NodeStreamingChatHelper.StreamResult(
                 partial, "", new AssistantMessage(partial),
                 List.of(), false, 100, 900);
-        when(streamingHelper.streamCall(any(), any(), anyString(), anyString())).thenReturn(result);
+        when(streamingHelper.streamCallBufferedContent(any(), any(), anyString(), anyString())).thenReturn(result);
 
         Map<String, Object> state = baseStateMap();
         state.put(USER_MESSAGE, "帮我写个 10000 字的玄幻小说，角色和剧情都你自己编。");
@@ -196,11 +196,12 @@ class ReasoningNodeOutputTest {
     @Test
     @DisplayName("runtime error placeholder cannot satisfy or continue a long-form request")
     void longFormTextRequest_runtimeErrorPlaceholderFailsImmediately() throws Exception {
+        assertEquals(8000, ReasoningNode.requestedLongFormChars("请输出不少于 8000 字的技术报告").orElseThrow());
         String internalError = "[错误] Bad request: account subscription expired";
         NodeStreamingChatHelper.StreamResult result = new NodeStreamingChatHelper.StreamResult(
                 internalError, "", new AssistantMessage(internalError),
                 List.of(), false, 100, 0);
-        when(streamingHelper.streamCall(any(), any(), anyString(), anyString())).thenReturn(result);
+        when(streamingHelper.streamCallBufferedContent(any(), any(), anyString(), anyString())).thenReturn(result);
 
         Map<String, Object> state = baseStateMap();
         state.put(USER_MESSAGE, "请输出不少于 8000 字的技术报告");
@@ -221,7 +222,7 @@ class ReasoningNodeOutputTest {
         NodeStreamingChatHelper.StreamResult result = new NodeStreamingChatHelper.StreamResult(
                 finalChunk, "", new AssistantMessage(finalChunk),
                 List.of(), false, 100, 900);
-        when(streamingHelper.streamCall(any(), any(), anyString(), anyString())).thenReturn(result);
+        when(streamingHelper.streamCallBufferedContent(any(), any(), anyString(), anyString())).thenReturn(result);
 
         Map<String, Object> state = baseStateMap();
         state.put(USER_MESSAGE, "帮我写个 10000 字的玄幻小说，角色和剧情都你自己编。");
@@ -244,7 +245,7 @@ class ReasoningNodeOutputTest {
         NodeStreamingChatHelper.StreamResult result = new NodeStreamingChatHelper.StreamResult(
                 partial, "", new AssistantMessage(partial),
                 List.of(), false, 100, 900);
-        when(streamingHelper.streamCall(any(), any(), anyString(), anyString())).thenReturn(result);
+        when(streamingHelper.streamCallBufferedContent(any(), any(), anyString(), anyString())).thenReturn(result);
 
         Map<String, Object> state = baseStateMap();
         state.put(USER_MESSAGE, "帮我写个 10000 字的玄幻小说，角色和剧情都你自己编。");
@@ -379,6 +380,32 @@ class ReasoningNodeOutputTest {
         assertEquals(false, output.get(CONTINUE_REASONING));
         assertEquals(answer, output.get(FINAL_ANSWER));
         verify(streamingHelper, times(1)).streamCall(any(), any(), anyString(), anyString());
+    }
+
+    @Test
+    void prematureEndingIsRemovedBeforeStreamingAndContinuing() throws Exception {
+        String body = "雨落在站台。".repeat(400) + "他读到信中的“全文完”。";
+        String first = body + "\n\n（全文完）";
+        String last = "第二天，雨停了。".repeat(150) + "\n全文完";
+        when(streamingHelper.streamCallBufferedContent(any(), any(), anyString(), anyString()))
+                .thenReturn(new NodeStreamingChatHelper.StreamResult(first, "", new AssistantMessage(first),
+                                List.of(), false, 100, 900),
+                        new NodeStreamingChatHelper.StreamResult(last, "", new AssistantMessage(last),
+                                List.of(), false, 100, 900));
+        Map<String, Object> state = baseStateMap();
+        state.put(USER_MESSAGE, "请写3000字小说，最后单独一行写全文完。");
+        state.put(MAX_ITERATIONS, 10);
+        var node = createNode();
+        var partial = node.apply(new RunState(state));
+        assertEquals(body + "\n\n", partial.get("long_form_draft"));
+        assertEquals(body + "\n\n", ((AssistantMessage) ((List<?>) partial.get(MESSAGES)).getFirst()).getText());
+        verify(streamingHelper).broadcastContent(anyString(), eq(body + "\n\n"));
+        state.put("long_form_draft", partial.get("long_form_draft"));
+        state.put(CURRENT_ITERATION, 1);
+        var finished = node.apply(new RunState(state));
+        assertEquals(body + "\n\n" + last, finished.get(FINAL_ANSWER));
+        verify(streamingHelper).broadcastContent(anyString(), eq(last));
+        assertEquals(false, finished.get(CONTINUE_REASONING));
     }
 
     private static ToolCallback mockTool(String name) {
