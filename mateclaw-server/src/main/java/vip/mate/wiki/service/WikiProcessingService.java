@@ -667,12 +667,12 @@ public class WikiProcessingService {
         }
         if (force) {
             List<WikiRawMaterialEntity> all = rawService.listByKbId(kbId);
+            int queued = 0;
             for (WikiRawMaterialEntity raw : all) {
-                rawService.setLastProcessedHash(raw.getId(), null);
-                rawService.reprocess(raw.getId());
+                if (rawService.reprocess(raw.getId(), true)) queued++;
             }
-            log.info("[Wiki] processKB queued {} raw material(s) for kbId={} (force=true)", all.size(), kbId);
-            return all.size();
+            log.info("[Wiki] processKB queued {} raw material(s) for kbId={} (force=true)", queued, kbId);
+            return queued;
         }
         List<WikiRawMaterialEntity> pending = rawService.listPending(kbId);
         for (WikiRawMaterialEntity raw : pending) {

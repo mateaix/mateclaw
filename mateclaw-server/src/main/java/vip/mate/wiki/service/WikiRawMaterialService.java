@@ -3,6 +3,7 @@ package vip.mate.wiki.service;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -302,7 +303,7 @@ public class WikiRawMaterialService {
         if (rawId == null) {
             return;
         }
-        rawMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<WikiRawMaterialEntity>()
+        rawMapper.update(null, new LambdaUpdateWrapper<WikiRawMaterialEntity>()
                 .eq(WikiRawMaterialEntity::getId, rawId)
                 .set(WikiRawMaterialEntity::getSourcePath, sourcePath));
     }
@@ -688,14 +689,37 @@ public class WikiRawMaterialService {
      */
     @Transactional
     public void reprocess(Long id) {
+        reprocess(id, false);
+    }
+
+    @Transactional
+    public boolean reprocess(Long id, boolean force) {
         WikiRawMaterialEntity entity = rawMapper.selectById(id);
         if (entity == null) {
             throw new IllegalArgumentException("Raw material not found: " + id);
         }
         boolean wasPartial = "partial".equals(entity.getProcessingStatus());
-        entity.setProcessingStatus("pending");
-        clearFailureState(entity);
-        rawMapper.updateById(entity);
+        if (force) {
+            // Explicit SET NULL bypasses the default non-null field update strategy.
+            // Keep the original upload hash for deduplication and retain text-only sources.
+            boolean fromFile = entity.getSourcePath() != null && !entity.getSourcePath().isBlank()
+                    && !"text".equals(entity.getSourceType());
+            int updated = rawMapper.update(null, new LambdaUpdateWrapper<WikiRawMaterialEntity>()
+                    .eq(WikiRawMaterialEntity::getId, id)
+                    .ne(WikiRawMaterialEntity::getProcessingStatus, "processing")
+                    .set(WikiRawMaterialEntity::getProcessingStatus, "pending")
+                    .set(WikiRawMaterialEntity::getLastProcessedHash, null)
+                    .set(fromFile, WikiRawMaterialEntity::getExtractedText, null)
+                    .set(WikiRawMaterialEntity::getErrorCode, null)
+                    .set(WikiRawMaterialEntity::getErrorMessage, null)
+                    .set(WikiRawMaterialEntity::getWarningCode, null)
+                    .set(WikiRawMaterialEntity::getWarningMessage, null));
+            if (updated == 0) return false;
+        } else {
+            entity.setProcessingStatus("pending");
+            clearFailureState(entity);
+            rawMapper.updateById(entity);
+        }
 
         if (wasPartial) {
             partialResumeIds.add(id);
@@ -704,6 +728,7 @@ public class WikiRawMaterialService {
             log.info("[Wiki] Raw material queued for reprocessing: id={}", id);
         }
         eventPublisher.publishEvent(new WikiProcessingEvent(this, entity.getId(), entity.getKbId()));
+        return true;
     }
 
     /**

@@ -1287,7 +1287,7 @@ export const wikiApi = {
   deleteRaw: (kbId: number, rawId: number) =>
     http.delete(`/wiki/knowledge-bases/${kbId}/raw/${rawId}`),
   reprocessRaw: (kbId: number, rawId: number) =>
-    http.post(`/wiki/knowledge-bases/${kbId}/raw/${rawId}/reprocess`),
+    http.post(`/wiki/knowledge-bases/${kbId}/raw/${rawId}/reprocess`, null, { params: { force: true } }),
   cancelRaw: (kbId: number, rawId: number) =>
     http.post(`/wiki/knowledge-bases/${kbId}/raw/${rawId}/cancel`),
   // Batch reprocess/delete. Select by explicit `ids` (Snowflake strings — never
@@ -1295,7 +1295,7 @@ export const wikiApi = {
   batchReprocessRaw: (
     kbId: number,
     body: { ids?: (string | number)[]; status?: string; force?: boolean },
-  ) => http.post(`/wiki/knowledge-bases/${kbId}/raw/batch/reprocess`, body),
+  ) => http.post(`/wiki/knowledge-bases/${kbId}/raw/batch/reprocess`, { force: true, ...body }),
   batchDeleteRaw: (
     kbId: number,
     body: { ids?: (string | number)[]; status?: string },

@@ -632,11 +632,7 @@ public class WikiController {
         if (raw == null || !kbId.equals(raw.getKbId())) {
             return R.fail(404, "Raw material not found in this knowledge base");
         }
-        // Force reprocessing by clearing the hash used to skip unchanged inputs.
-        if (force) {
-            rawService.setLastProcessedHash(rawId, null);
-        }
-        rawService.reprocess(rawId);
+        if (!rawService.reprocess(rawId, force)) return R.fail(409, "Material is already processing");
         return R.ok();
     }
 
@@ -685,11 +681,8 @@ public class WikiController {
                 continue;
             }
             try {
-                if (force) {
-                    rawService.setLastProcessedHash(id, null);
-                }
-                rawService.reprocess(id);
-                processed++;
+                if (rawService.reprocess(id, force)) processed++;
+                else skipped++;
             } catch (Exception e) {
                 log.warn("[Wiki] Batch reprocess skipped raw={}: {}", id, e.getMessage());
                 skipped++;
