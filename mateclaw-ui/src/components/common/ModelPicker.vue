@@ -155,8 +155,8 @@ const filteredGroups = computed<ProviderGroup[]>(() => {
   const groups = new Map<string, ModelOption[]>()
   for (const m of props.models) {
     if (q) {
-      const hay = (m.provider + ' ' + m.modelName + ' ' + (m.name || '')).toLowerCase()
-      if (!hay.includes(q)) continue
+      const hay = (m.provider + '/' + m.modelName + ' ' + (m.name || '')).toLowerCase()
+      if (!q.split(/\s+/).every(term => hay.includes(term))) continue
     }
     if (!groups.has(m.provider)) groups.set(m.provider, [])
     groups.get(m.provider)!.push(m)

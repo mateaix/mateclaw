@@ -330,13 +330,7 @@
                  back to the global default in ModelConfigService.resolveModel. -->
             <div class="form-group">
               <label class="form-label">{{ t('agents.fields.modelName') }}</label>
-              <select v-model="form.modelName" class="form-input">
-                <option value="">{{ t('agents.fields.modelGlobalDefault') }}</option>
-                <option v-if="unlistedModel" :value="unlistedModel">{{ unlistedModel }}</option>
-                <option v-for="m in availableModels" :key="m.id" :value="agentModelPin(m)">
-                  {{ m.name }} ({{ m.provider }}/{{ m.modelName }})
-                </option>
-              </select>
+              <AgentModelPicker v-model="form.modelName" :models="availableModels" />
               <p class="form-hint">{{ t('agents.fields.modelHint') }}</p>
             </div>
             <div class="form-group">
@@ -750,7 +744,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
-import { agentModelPin } from '@/utils/agentModelPin'
+import AgentModelPicker from '@/components/agent/AgentModelPicker.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { mcToast } from '@/composables/useMcToast'
@@ -1226,7 +1220,7 @@ const showLiveBadge = computed(() => shouldShowAgentsLiveBadge({
 }))
 let livePollTimer: ReturnType<typeof setInterval> | null = null
 let agentsLoaded = false
-let modelOptionsLoaded = false
+let modelRequest = 0
 let dshDiagnosticsLoaded = false
 
 function setView(next: AgentView) {
@@ -1276,7 +1270,7 @@ watch(view, () => applyViewLoadPlan())
 function applyViewLoadPlan() {
   const plan = planAgentsPageLoads({ view: view.value, isAdmin: isAdminRole.value })
   if (plan.loadRoster) ensureAgentsLoaded()
-  if (plan.loadAgentFormLookups) ensureAgentFormLookupsLoaded()
+  if (plan.loadAgentFormLookups && !dshDiagnosticsLoaded) loadDshDiagnostics()
   if (plan.pollLiveBadge) startLiveBadgePolling()
   else stopLiveBadgePolling()
 }
@@ -1300,9 +1294,8 @@ function ensureAgentsLoaded() {
 
 function ensureAgentFormLookupsLoaded() {
   if (!dshDiagnosticsLoaded) loadDshDiagnostics()
-  // RFC-03 G1: load models once for the per-Agent override dropdown.
-  // Failure is non-fatal — the dropdown just shows only "global default".
-  if (!modelOptionsLoaded) loadAvailableModels()
+  // Refresh on each open so newly enabled models are immediately selectable.
+  void loadAvailableModels()
 }
 
 async function loadAgents() {
@@ -1315,24 +1308,20 @@ async function loadAgents() {
   }
 }
 
-// Keep legacy and unavailable selections intact when editing unrelated fields.
-const unlistedModel = computed(() => {
-  const value = form.value.modelName
-  return value && !availableModels.value.some(model => agentModelPin(model) === value) ? value : ''
-})
-
 async function loadAvailableModels() {
+  const request = ++modelRequest
+  availableModels.value = []
   try {
     const res: any = await modelApi.listEnabled()
+    if (request !== modelRequest) return
     availableModels.value = (res.data || []).map((m: any) => ({
       id: m.id,
       name: m.name,
       provider: m.provider,
       modelName: m.modelName,
     }))
-    modelOptionsLoaded = true
   } catch {
-    // Silent — the picker still works (empty list = only "default" option).
+    if (request === modelRequest) mcToast.error(t('agents.messages.modelLoadFailed'))
   }
 }
 

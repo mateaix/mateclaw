@@ -1869,6 +1869,7 @@ export default {
       workspaceBasePath: 'e.g. projects/code-review',
     },
     messages: {
+      modelLoadFailed: 'Could not load models. Reopen the editor to retry.',
       noDescription: 'No description',
       noTagline: 'No role and goal yet',
       deleteConfirm: 'Let this employee go? This cannot be undone.',

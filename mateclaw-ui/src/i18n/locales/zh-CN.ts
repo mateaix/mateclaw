@@ -1714,6 +1714,7 @@ export default {
       workspaceBasePath: '例如：projects/code-review',
     },
     messages: {
+      modelLoadFailed: '模型列表加载失败，请重新打开编辑窗口重试。',
       noDescription: '暂无描述',
       noTagline: '还没填岗位与目标',
       deleteConfirm: '确认让该员工离职吗？删除后不可恢复。',
