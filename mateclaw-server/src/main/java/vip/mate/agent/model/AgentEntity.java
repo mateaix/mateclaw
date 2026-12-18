@@ -42,8 +42,8 @@ public class AgentEntity {
      * Per-Agent model override.
      *
      * <p>When non-blank, the runtime resolves this value via
-     * {@code ModelConfigService.resolveModel(...)} — a case-sensitive,
-     * enabled-only lookup against {@code mate_model_config.model_name}.
+     * {@code ModelConfigService.resolveModel(...)} using either an explicit
+     * {@code @provider/model} pin or a legacy bare model name.
      * On match, the resolved entity is used as the primary model in
      * place of {@code getDefaultModel()}.
      *

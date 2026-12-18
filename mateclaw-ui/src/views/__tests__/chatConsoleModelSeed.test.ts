@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { findAgentModel } from '@/utils/agentModelPin'
 import { describe, it, expect } from 'vitest'
 
 /**
@@ -35,7 +36,7 @@ function agentSeedModel(opts: {
   }
   const name = opts.agentModelName
   if (name) {
-    const hit = (opts.enabledModels || []).find(m => m.modelName === name)
+    const hit = findAgentModel(opts.enabledModels || [], name)
     if (hit?.provider) {
       return { providerId: hit.provider, model: hit.modelName }
     }
@@ -167,4 +168,12 @@ describe('shouldReseedFromAgentCaps — 能力异步到达后的 re-seed 守卫'
   it('用户已手动选过模型 → 不 re-seed（不覆盖显式选择）', () => {
     expect(shouldReseedFromAgentCaps({ userPickedModel: true })).toBe(false)
   })
+})
+
+it('resolves an explicit agent pin across duplicate nested IDs and preserves legacy names', () => {
+  const enabledModels = ['first', 'second'].map(provider => ({ provider, modelName: 'vendor/model' }))
+  const seed = (agentModelName: string) => agentSeedModel({ agentModelName, enabledModels })
+  expect(seed('@second/vendor/model')).toEqual({ providerId: 'second', model: 'vendor/model' })
+  expect(seed('@missing/vendor/model')).toBeNull()
+  expect(seed('vendor/model')).toEqual({ providerId: 'first', model: 'vendor/model' })
 })

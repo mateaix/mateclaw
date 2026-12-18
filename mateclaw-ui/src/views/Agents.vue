@@ -332,7 +332,8 @@
               <label class="form-label">{{ t('agents.fields.modelName') }}</label>
               <select v-model="form.modelName" class="form-input">
                 <option value="">{{ t('agents.fields.modelGlobalDefault') }}</option>
-                <option v-for="m in availableModels" :key="m.id" :value="m.modelName">
+                <option v-if="unlistedModel" :value="unlistedModel">{{ unlistedModel }}</option>
+                <option v-for="m in availableModels" :key="m.id" :value="agentModelPin(m)">
                   {{ m.name }} ({{ m.provider }}/{{ m.modelName }})
                 </option>
               </select>
@@ -749,6 +750,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import { agentModelPin } from '@/utils/agentModelPin'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { mcToast } from '@/composables/useMcToast'
@@ -1312,6 +1314,12 @@ async function loadAgents() {
     mcToast.error(t('agents.messages.loadFailed'))
   }
 }
+
+// Keep legacy and unavailable selections intact when editing unrelated fields.
+const unlistedModel = computed(() => {
+  const value = form.value.modelName
+  return value && !availableModels.value.some(model => agentModelPin(model) === value) ? value : ''
+})
 
 async function loadAvailableModels() {
   try {

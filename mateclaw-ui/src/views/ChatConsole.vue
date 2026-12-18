@@ -312,6 +312,7 @@ let cachedAgents: import('@/types').Agent[] = []
 </script>
 
 <script setup lang="ts">
+import { findAgentModel } from '@/utils/agentModelPin'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { quoteIntoDraft, type AnswerQuote } from '@/utils/answerQuote'
@@ -605,7 +606,7 @@ function agentSeedModel(): { providerId: string; model: string } | null {
   }
   const name = currentAgent.value?.modelName
   if (name) {
-    const hit = enabledModels.value.find(m => m.modelName === name)
+    const hit = findAgentModel(enabledModels.value, name)
     if (hit?.provider) {
       return { providerId: hit.provider, model: hit.modelName }
     }

@@ -16,7 +16,9 @@ import vip.mate.llm.repository.ModelConfigMapper;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -62,6 +64,38 @@ class ModelConfigServiceResolveModelTest {
         m.setEnabled(true);
         m.setModelType("chat");
         return m;
+    }
+
+    @Test
+    void explicitPinPreservesNestedModelName() {
+        ModelConfigService resolver = spy(service);
+        ModelConfigEntity pinned = chatModel("gateway", "vendor/model", false);
+        doReturn(pinned).when(resolver).findEnabledModel("gateway", "vendor/model");
+        when(modelProviderService.isProviderEnabledAndConfigured("gateway")).thenReturn(true);
+
+        assertEquals(pinned, resolver.resolveModel("@gateway/vendor/model"));
+        verify(modelConfigMapper, never()).selectOne(any());
+    }
+
+    @Test
+    void unavailableProviderFallsBackWithoutTryingAnotherProviderByName() {
+        ModelConfigService resolver = spy(service);
+        ModelConfigEntity fallback = chatModel("local", "default", true);
+        doReturn(chatModel("gateway", "model", false)).when(resolver).findEnabledModel("gateway", "model");
+        doReturn(fallback).when(resolver).getDefaultModel();
+
+        assertEquals(fallback, resolver.resolveModel("@gateway/model"));
+        verify(modelConfigMapper, never()).selectOne(any());
+    }
+
+    @Test
+    void legacySlashNameRemainsUnqualified() {
+        ModelConfigService resolver = spy(service);
+        ModelConfigEntity legacy = chatModel("gateway", "vendor/model", false);
+        when(modelConfigMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(legacy);
+
+        assertEquals(legacy, resolver.resolveModel("vendor/model"));
+        verify(resolver, never()).findEnabledModel(any(), any());
     }
 
     // ── Blank input → fall back to default ─────────────────────────────────────

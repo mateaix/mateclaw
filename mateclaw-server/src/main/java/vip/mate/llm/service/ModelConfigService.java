@@ -376,6 +376,17 @@ public class ModelConfigService {
 
     public ModelConfigEntity resolveModel(String agentModelName) {
         if (StringUtils.hasText(agentModelName)) {
+            // Reserve @provider/model for explicit agent pins. Legacy IDs can contain slashes.
+            int separator = agentModelName.indexOf('/');
+            if (agentModelName.startsWith("@") && separator > 1) {
+                String provider = agentModelName.substring(1, separator);
+                String name = agentModelName.substring(separator + 1);
+                ModelConfigEntity pinned = findEnabledModel(provider, name);
+                if (pinned != null && isProviderEnabledAndConfigured(provider)) {
+                    return pinned;
+                }
+                return getDefaultModel();
+            }
             ModelConfigEntity entity = modelConfigMapper.selectOne(new LambdaQueryWrapper<ModelConfigEntity>()
                     .eq(ModelConfigEntity::getModelName, agentModelName)
                     .eq(ModelConfigEntity::getEnabled, true)
