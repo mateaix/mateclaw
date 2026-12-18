@@ -3,6 +3,8 @@ package vip.mate.wiki;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import vip.mate.wiki.service.WikiRawMaterialService;
+import vip.mate.wiki.service.WikiPageService;
+import vip.mate.wiki.repository.WikiPageMapper;
 import java.nio.file.Path;
 import java.nio.file.Files;
 import java.io.IOException;
@@ -30,6 +32,43 @@ class WikiReprocessTest {
     @Autowired WikiController controller;
     @Autowired WikiKnowledgeBaseMapper bases;
     @Autowired WikiRawMaterialMapper raws;
+
+    @Autowired WikiPageService pages;
+    @Autowired WikiPageMapper pageMapper;
+
+    @Test
+    void successfulRefreshOnlyRetiresUnchangedExclusiveAiPages() {
+        var kb = new WikiKnowledgeBaseEntity();
+        kb.setName("replacement709");
+        kb.setWorkspaceId(1L);
+        bases.insert(kb);
+        Long id = kb.getId();
+        for (String slug : List.of("obsolete", "edited", "shared", "locked", "current", "late", "joined", "system")) {
+            pages.createPage(id, slug, slug, "old", "old", "[71]", slug.equals("system") ? "system" : "concept");
+        }
+        pages.updatePageManually(id, "edited", "user text", "user summary");
+        pages.mergeSourceLineage(pages.getBySlug(id, "shared").getId(), 72L, "other");
+        var locked = pages.getBySlug(id, "locked");
+        locked.setLocked(1);
+        pageMapper.updateById(locked);
+        var snapshot = pages.refreshCandidates(id, 71L);
+        assertEquals(4, snapshot.size());
+        assertEquals(0, pages.getBySlug(id, "obsolete").getArchived());
+        pages.updatePageByAi(id, "current", "new", "new", 71L);
+        pages.updatePageManually(id, "late", "late edit", "manual");
+        pages.mergeSourceLineage(pages.getBySlug(id, "joined").getId(), 72L, "other");
+        pages.updatePageByAi(id, "shared", "replacement", "new", 71L);
+        pages.updatePageByAi(id, "locked", "replacement", "new", 71L);
+        assertEquals(1, pages.archiveSuperseded(id, 71L, snapshot));
+        assertEquals(1, pages.getBySlug(id, "obsolete").getArchived());
+        assertEquals(7, pages.listByKbId(id).size());
+        assertEquals("user text", pages.getBySlug(id, "edited").getContent());
+        assertEquals("late edit", pages.getBySlug(id, "late").getContent());
+        assertEquals("old", pages.getBySlug(id, "locked").getContent());
+        assertEquals("old", pages.getBySlug(id, "shared").getContent());
+        assertEquals("new", pages.getBySlug(id, "current").getContent());
+        assertEquals(2, pages.listBySourceRawId(id, 72L).size());
+    }
 
     @Test
     void manualReprocessInvalidatesBothCachesBeforeWorkerStarts(@TempDir Path directory) throws IOException {
