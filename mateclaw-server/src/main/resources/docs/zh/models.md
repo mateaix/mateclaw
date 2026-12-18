@@ -46,6 +46,7 @@ MateClaw 不关心你用哪个 LLM。它通过五个协议适配器跟所有主�
 | **LM Studio** | 任何 GGUF 模型 | openai | OpenAI 兼容服务器 |
 | **llama.cpp** | 任何 GGUF 模型 | openai | 通过 llama-server |
 | **MLX** | Apple Silicon 上的 mlx-lm | openai | OpenAI 兼容服务器 |
+| **Rapid-MLX** | Apple Silicon 上的 MLX 模型（如 `mlx-community/Qwen3.5-4B-MLX-4bit`） | openai | `rapid-mlx serve <model> --port 8000`；预设地址 `http://127.0.0.1:8000/v1` |
 
 ### 协议适配器
 
@@ -53,7 +54,7 @@ MateClaw 不关心你用哪个 LLM。它通过五个协议适配器跟所有主�
 
 | 协议 | 谁在用 |
 |------|--------|
-| **OpenAI** | OpenAI、Kimi、DeepSeek、智谱、OpenRouter、LM Studio、llama.cpp、MLX |
+| **OpenAI** | OpenAI、Kimi、DeepSeek、智谱、OpenRouter、LM Studio、llama.cpp、MLX、Rapid-MLX |
 | **Anthropic** | Claude 家族、MiniMax |
 | **DashScope** | Qwen 家族 |
 | **Gemini** | Google Gemini 家族 |
@@ -106,7 +107,7 @@ Gemini 不再走 OpenAI 兼容层——MateClaw 直接对接 Google 的**原生 
 
 你不需要看见 16 个供应商，你需要**一个能跑的**。
 
-`设置 → 模型 → 添加供应商`——按钮打开一个抽屉，里面是完整目录。本地运行时（Ollama、LM Studio、llama.cpp、MLX，**不需要 API Key**）排在前面，云端供应商（DashScope、OpenAI、Anthropic、DeepSeek 等）在后面。
+`设置 → 模型 → 添加供应商`——按钮打开一个抽屉，里面是完整目录。本地运行时（Ollama、LM Studio、llama.cpp、MLX、Rapid-MLX，**不需要 API Key**）排在前面，云端供应商（DashScope、OpenAI、Anthropic、DeepSeek 等）在后面。
 
 三步：
 
