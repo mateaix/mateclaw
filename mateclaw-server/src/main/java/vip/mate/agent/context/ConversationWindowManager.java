@@ -1,5 +1,7 @@
 package vip.mate.agent.context;
 
+import vip.mate.observability.AgentObservationService;
+
 import vip.mate.llm.chatmodel.ChatModelDefaults;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -54,6 +56,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 @RequiredArgsConstructor
 public class ConversationWindowManager {
+    @Autowired(required = false)
+    private AgentObservationService tracing;
 
     // ==================== Prompt 模板 ====================
 
@@ -1408,7 +1412,8 @@ public class ConversationWindowManager {
                     .maxTokens(properties.getSummaryMaxTokens())
                     .build();
 
-            ChatResponse response = chatModel.call(new Prompt(promptMessages, options));
+            Prompt summaryPrompt = new Prompt(promptMessages, options);
+            ChatResponse response = tracing == null ? chatModel.call(summaryPrompt) : tracing.summary(chatModel, summaryPrompt);
             if (response != null && response.getResult() != null
                     && response.getResult().getOutput() != null) {
                 String finishReason = response.getResult().getMetadata() != null

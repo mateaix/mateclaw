@@ -1,5 +1,8 @@
 package vip.mate.agent;
 
+import vip.mate.observability.AgentObservationService;
+import java.util.function.BiFunction;
+
 import vip.mate.agent.runtime.RuntimeEventStreamAdapter;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
@@ -49,6 +52,8 @@ import java.util.function.Supplier;
 @Service
 @RequiredArgsConstructor
 public class AgentService {
+    @Autowired(required = false)
+    private AgentObservationService tracing;
     @Autowired
     private vip.mate.team.service.TeamCoordinatorPolicy coordinatorPolicy;
 
@@ -676,7 +681,13 @@ public class AgentService {
     }
 
     private String invokeWithLifecycleSync(Long agentId, String message, String conversationId,
-                                     java.util.function.BiFunction<String, String, String> invoke) {
+                                           BiFunction<String, String, String> invoke) {
+        Supplier<String> call = () -> runLifecycleSync(agentId, message, conversationId, invoke);
+        return tracing == null ? call.get() : tracing.sync(agentId, conversationId, message, call);
+    }
+
+    private String runLifecycleSync(Long agentId, String message, String conversationId,
+                                    BiFunction<String, String, String> invoke) {
         safeRegister(conversationId, agentId);
         try {
             if (!memoryProperties.isLifecycleMediatorEnabled()) {
@@ -740,7 +751,14 @@ public class AgentService {
     }
 
     private <T> Flux<T> invokeWithLifecycleFlux(Long agentId, String message, String conversationId,
-                                          java.util.function.BiFunction<String, String, Flux<T>> invoke,
+                                          BiFunction<String, String, Flux<T>> invoke,
+                                          Function<T, String> contentExtractor) {
+        Supplier<Flux<T>> call = () -> runLifecycleFlux(agentId, message, conversationId, invoke, contentExtractor);
+        return tracing == null ? call.get() : tracing.stream(agentId, conversationId, message, call);
+    }
+
+    private <T> Flux<T> runLifecycleFlux(Long agentId, String message, String conversationId,
+                                          BiFunction<String, String, Flux<T>> invoke,
                                           Function<T, String> contentExtractor) {
         boolean goalContinuation = vip.mate.agent.context.GoalContinuationContext.active();
         safeRegister(conversationId, agentId);

@@ -9,6 +9,8 @@ import vip.mate.agent.repository.AgentMapper;
 import vip.mate.agent.runtime.contract.AgentRuntimeConnection;
 import vip.mate.agent.runtime.contract.AgentRuntimeCoordinator;
 import vip.mate.agent.runtime.dsh.DshConversationHistory;
+import vip.mate.agent.runtime.dsh.DshRuntimeService;
+import java.nio.file.Path;
 import vip.mate.agent.runtime.RunningConversationRegistry;
 import vip.mate.memory.MemoryProperties;
 import vip.mate.memory.service.MemoryRecallTracker;
@@ -25,6 +27,12 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class AgentServiceDshHistoryTest {
+    private static void stubWorkingDirectory(AgentService service) {
+        var runtime = mock(DshRuntimeService.class);
+        when(runtime.configuredWorkingDirectory()).thenReturn(Path.of("."));
+        ReflectionTestUtils.setField(service, "dshRuntimeService", runtime);
+    }
+
     @Test void dshAsyncSuccessDoesNotClearParentOrCompletionWorkerThinking() throws Exception { asyncContext(false); }
     @Test void dshAsyncErrorDoesNotClearParentOrCompletionWorkerThinking() throws Exception { asyncContext(true); }
     private void asyncContext(boolean error) throws Exception {
@@ -32,6 +40,7 @@ class AgentServiceDshHistoryTest {
         when(mapper.selectById(1L)).thenReturn(agent);
         var memory = new MemoryProperties(); memory.setLifecycleMediatorEnabled(false);
         var service = new AgentService(mapper, null, mock(MemoryRecallTracker.class), null, memory, null, null);
+        stubWorkingDirectory(service);
         var coordinator = mock(AgentRuntimeCoordinator.class); var connection = mock(AgentRuntimeConnection.class); var history = mock(DshConversationHistory.class);
         var origin = ChatOrigin.EMPTY.withConversationId("child").withOriginMessageId(12L);
         var parent = ChatOrigin.EMPTY.withConversationId("parent"); var completion = ChatOrigin.EMPTY.withConversationId("completion-worker");
@@ -73,6 +82,7 @@ class AgentServiceDshHistoryTest {
         var memory = new MemoryProperties();
         memory.setLifecycleMediatorEnabled(false);
         var service = new AgentService(mapper, null, mock(MemoryRecallTracker.class), null, memory, null, null);
+        stubWorkingDirectory(service);
         var coordinator = mock(AgentRuntimeCoordinator.class);
         var connection = mock(AgentRuntimeConnection.class);
         var history = mock(DshConversationHistory.class);
