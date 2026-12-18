@@ -39,7 +39,10 @@ export function useProviderDiscovery(deps: ListDeps) {
     return selectedNewModelIds.value.length === discoverResult.value.newModels.length
   })
 
+  // A reopened modal is a new session even when the provider ID is unchanged.
+  let session = 0
   function openManageModelsModal(provider: ProviderInfo) {
+    closeManageModelsModal()
     deps.currentProvider.value = provider
     providerModelForm.id = ''
     providerModelForm.name = ''
@@ -47,6 +50,9 @@ export function useProviderDiscovery(deps: ListDeps) {
   }
 
   function closeManageModelsModal() {
+    session++
+    discovering.value = false
+    applyingModels.value = false
     showManageModelsModal.value = false
     deps.currentProvider.value = null
     discoverResult.value = null
@@ -61,11 +67,14 @@ export function useProviderDiscovery(deps: ListDeps) {
 
   async function addProviderModel() {
     if (!deps.currentProvider.value || !providerModelForm.id) return
-    await modelApi.addProviderModel(deps.currentProvider.value.id, {
+    const current = session
+    const providerId = deps.currentProvider.value.id
+    await modelApi.addProviderModel(providerId, {
       id: providerModelForm.id,
       name: providerModelForm.name || providerModelForm.id,
     })
-    await deps.refreshCurrentProvider(deps.currentProvider.value.id)
+    await deps.refreshCurrentProvider(providerId)
+    if (current !== session) return
     providerModelForm.id = ''
     providerModelForm.name = ''
   }
@@ -73,15 +82,17 @@ export function useProviderDiscovery(deps: ListDeps) {
   async function removeProviderModel(model: ProviderModelInfo) {
     if (!deps.currentProvider.value) return
     if (!confirm(t('settings.model.removeConfirm', { name: model.name }))) return
-    await modelApi.removeProviderModel(deps.currentProvider.value.id, model.id)
-    await deps.refreshCurrentProvider(deps.currentProvider.value.id)
+    const providerId = deps.currentProvider.value.id
+    await modelApi.removeProviderModel(providerId, model.id)
+    await deps.refreshCurrentProvider(providerId)
   }
 
   /** Set (number) or clear (null) the model's explicit input context window. */
   async function updateModelContextWindow(model: ProviderModelInfo, maxInputTokens: number | null) {
     if (!deps.currentProvider.value) return
-    await modelApi.updateModelContextWindow(deps.currentProvider.value.id, model.id, maxInputTokens)
-    await deps.refreshCurrentProvider(deps.currentProvider.value.id)
+    const providerId = deps.currentProvider.value.id
+    await modelApi.updateModelContextWindow(providerId, model.id, maxInputTokens)
+    await deps.refreshCurrentProvider(providerId)
   }
 
   function toggleSelectAll() {
@@ -95,38 +106,45 @@ export function useProviderDiscovery(deps: ListDeps) {
 
   async function handleDiscoverModels() {
     if (!deps.currentProvider.value) return
+    if (discovering.value || applyingModels.value) return
+    const current = session
     discovering.value = true
     discoverResult.value = null
     selectedNewModelIds.value = []
     try {
       const res: any = await modelApi.discoverModels(deps.currentProvider.value.id)
+      if (current !== session) return
       discoverResult.value = res.data
       if (res.data?.newCount > 0) {
         selectedNewModelIds.value = res.data.newModels.map((m: ProviderModelInfo) => m.id)
       }
     } catch (error) {
-      mcToast.error(error instanceof Error ? error.message : String(error))
+      if (current === session) mcToast.error(error instanceof Error ? error.message : String(error))
     } finally {
-      discovering.value = false
+      if (current === session) discovering.value = false
     }
   }
 
   async function handleApplyModels() {
     if (!deps.currentProvider.value || selectedNewModelIds.value.length === 0) return 0
+    if (applyingModels.value || discovering.value) return 0
+    const current = session
+    const providerId = deps.currentProvider.value.id
+    const ids = [...selectedNewModelIds.value]
     applyingModels.value = true
     try {
-      const res: any = await modelApi.applyDiscoveredModels(
-        deps.currentProvider.value.id, selectedNewModelIds.value)
-      const added = res.data?.added ?? selectedNewModelIds.value.length
-      discoverResult.value = null
-      selectedNewModelIds.value = []
-      await deps.refreshCurrentProvider(deps.currentProvider.value.id)
-      return added
+      const res: any = await modelApi.applyDiscoveredModels(providerId, ids)
+      if (current === session) {
+        discoverResult.value = null
+        selectedNewModelIds.value = []
+      }
+      await deps.refreshCurrentProvider(providerId)
+      return current === session ? (res.data?.added ?? ids.length) : 0
     } catch (error) {
-      mcToast.error(error instanceof Error ? error.message : String(error))
+      if (current === session) mcToast.error(error instanceof Error ? error.message : String(error))
       return 0
     } finally {
-      applyingModels.value = false
+      if (current === session) applyingModels.value = false
     }
   }
 
@@ -149,19 +167,21 @@ export function useProviderDiscovery(deps: ListDeps) {
 
   async function handleTestModel(model: ProviderModelInfo) {
     if (!deps.currentProvider.value) return
+    const current = session
     testingModelId.value = model.id
     delete modelTestResults.value[model.id]
     try {
       const res: any = await modelApi.testModel(deps.currentProvider.value.id, model.id)
-      modelTestResults.value[model.id] = res.data
+      if (current === session) modelTestResults.value[model.id] = res.data
     } catch (error) {
+      if (current !== session) return
       modelTestResults.value[model.id] = {
         success: false,
         latencyMs: 0,
         errorMessage: error instanceof Error ? error.message : String(error),
       }
     } finally {
-      testingModelId.value = null
+      if (current === session && testingModelId.value === model.id) testingModelId.value = null
     }
   }
 

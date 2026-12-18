@@ -31,6 +31,7 @@ export function useProviderList() {
   /** Re-fetch providers + active model, then re-resolve currentProvider so the modal stays in sync. */
   async function refreshCurrentProvider(providerId: string) {
     await Promise.all([loadProviders(), loadActiveModel()])
+    if (currentProvider.value?.id !== providerId) return
     currentProvider.value = providers.value.find(provider => provider.id === providerId) || null
   }
 
