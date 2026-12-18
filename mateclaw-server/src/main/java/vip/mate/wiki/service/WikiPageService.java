@@ -511,6 +511,12 @@ public class WikiPageService {
             return null;
         }
 
+        if (newRawId != null && (isProtected(existing)
+                || (parseSourceRawIds(existing.getSourceRawIds()).contains(newRawId)
+                    && !"manual".equals(existing.getLastUpdatedBy()) && !exclusiveAiPage(existing, newRawId)))) {
+            return existing;
+        }
+
         // 手动编辑的页面：AI 不覆盖内容，仅追加来源 raw id
         if ("manual".equals(existing.getLastUpdatedBy())) {
             log.info("[Wiki] Skipping AI content update for manually edited page: kbId={}, slug={}", kbId, slug);
@@ -1174,6 +1180,43 @@ public class WikiPageService {
         pageMapper.updateById(existing);
         evictSummaryCache(kbId);
         return true;
+    }
+
+    private boolean exclusiveAiPage(WikiPageEntity page, Long rawId) {
+        if (!"ai".equals(page.getLastUpdatedBy()) || isProtected(page)
+                || Integer.valueOf(1).equals(page.getArchived())
+                || !parseSourceRawIds(page.getSourceRawIds()).equals(List.of(rawId))) return false;
+        String lineage = page.getSourceEntries();
+        if (lineage == null || lineage.isBlank() || "[]".equals(lineage)) return true;
+        List<SourceEntry> entries = parseSourceEntries(lineage);
+        return !entries.isEmpty() && entries.stream().allMatch(entry -> entry != null && entry.rawId() == rawId);
+    }
+
+    public Map<String, Integer> refreshCandidates(Long kbId, Long rawId) {
+        Map<String, Integer> versions = new LinkedHashMap<>();
+        for (var page : listBySourceRawId(kbId, rawId)) {
+            if (exclusiveAiPage(page, rawId) && page.getVersion() != null) {
+                versions.put(page.getSlug(), page.getVersion());
+            }
+        }
+        return versions;
+    }
+
+    @Transactional
+    public int archiveSuperseded(Long kbId, Long rawId, Map<String, Integer> versions) {
+        int archived = 0;
+        for (var entry : versions.entrySet()) {
+            // Recheck ownership under a row lock after the potentially long model calls.
+            var page = pageMapper.selectOne(new LambdaQueryWrapper<WikiPageEntity>()
+                    .eq(WikiPageEntity::getKbId, kbId).eq(WikiPageEntity::getSlug, entry.getKey())
+                    .last("FOR UPDATE"));
+            if (page == null || !entry.getValue().equals(page.getVersion()) || !exclusiveAiPage(page, rawId)) continue;
+            page.setArchived(1);
+            pageMapper.updateById(page);
+            archived++;
+        }
+        if (archived > 0) evictSummaryCache(kbId);
+        return archived;
     }
 
     /**

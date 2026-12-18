@@ -190,6 +190,8 @@ public class WikiProcessingService {
      * 生命周期：{@code processRawMaterial} 入口 put，try/finally 出口 remove。
      */
     private static final class ProgressCounter {
+        boolean refreshing;
+        Map<String, Integer> previousPages = Map.of();
         final AtomicInteger total = new AtomicInteger(0);
         final AtomicInteger done = new AtomicInteger(0);
         /** Page-level 失败计数（chunk 内单页 create / merge 抛异常）。
@@ -325,24 +327,15 @@ public class WikiProcessingService {
                 return;
             }
 
-            // Phase 2: 清除该材料之前生成的旧页面（仅独占+非手工页面）
-            // RFC-012 follow-up #3：partial 状态走「续传」路径 —— 保留已生成的 page，让
-            // route 阶段通过 existingPagesIndex 把它们归到 update 列表（phase B merge 覆盖
-            // 当前 chunk 内容），失败的 slug 在 DB 里不存在，LLM 会放进 create 列表重跑。
-            // isPartialResume 标记在 rawService.reprocess() 中写入 in-memory 集合，由
-            // rawService.consumePartialResumeFlag() 在 claim 之前消费掉；无法通过
-            // raw.getProcessingStatus() 判断是因为 claimForProcessing 已经把它改成 "processing"。
-            if (isPartialResume) {
-                log.info("[Wiki] Partial resume for raw={}: keeping existing pages, LLM will merge new content into them via existingPagesIndex", rawId);
-            } else {
-                int cleaned = pageService.deleteExclusiveBySourceRawId(kb.getId(), rawId);
-                if (cleaned > 0) {
-                    log.info("[Wiki] Cleaned {} exclusive old pages for raw material {} before reprocessing", cleaned, rawId);
-                }
+            // Keep the previous generation visible until a full replacement succeeds.
+            if (!isPartialResume) {
+                ProgressCounter run = progressCounters.get(rawId);
+                run.previousPages = pageService.refreshCandidates(kb.getId(), rawId);
+                run.refreshing = raw.getLastProcessedAt() != null || !run.previousPages.isEmpty();
             }
 
             // Phase 3: 构建已有页面索引（一次构建，所有 chunk 共用）
-            String existingPagesIndex = buildExistingPagesIndex(kb.getId());
+            String existingPagesIndex = buildExistingPagesIndex(kb.getId(), raw.getId());
 
             // Phase 3b: Document-level analysis (optional, RFC-047 follow-up)
             // Single LLM call producing a concept map injected into every chunk's route prompt.
@@ -437,6 +430,9 @@ public class WikiProcessingService {
                 // 【Review Bug 1】partial 不写 lastProcessedHash：partial 的语义就是"还有失败、需要再跑"，
                 // 写了会导致下次用户点"重新处理"被 hash 短路直接跳过，永远没机会修失败的 chunk。
             } else {
+                if (pcFinal != null && !pcFinal.previousPages.isEmpty()) {
+                    pageService.archiveSuperseded(kb.getId(), rawId, pcFinal.previousPages);
+                }
                 rawService.updateProcessingStatus(rawId, "completed", null);
                 finalStatus = "completed";
                 // Record the successful hash for the next unchanged-content shortcut.
@@ -1051,7 +1047,7 @@ public class WikiProcessingService {
         // savePageContent and converted to update, but wastes a merge LLM call).
         // listSummaries uses a 5-min TTL cache that is evicted on every create/update, so
         // this picks up changes from sequential chunks without an extra DB hit when nothing changed.
-        String freshIndex = buildExistingPagesIndex(kbId);
+        String freshIndex = buildExistingPagesIndex(kbId, rawId);
 
         String routeSystem = PromptLoader.loadPrompt("wiki/route-system")
                 .replace("{allowed_page_types}", allowedTypesFragment(kbId));
@@ -1693,6 +1689,7 @@ public class WikiProcessingService {
         // point at a tombstoned row.
         if (isAborted(rawId, "savePageContent slug=" + slug)) return false;
 
+        ProgressCounter pcLocal = progressCounters.get(rawId);
         // Fallback 0a: canonical-title match — title is the stable concept identity.
         // The LLM-generated slug drifts across runs and romanizations, so the same
         // concept otherwise lands as many rows under different slugs (the duplicate
@@ -1706,7 +1703,7 @@ public class WikiProcessingService {
             afterPagePersisted(existingByTitle.getId(), kbId, pageType, metadataNode, dependsOnNode, true);
             log.info("[Wiki] Phase B create slug='{}' title='{}' canonical-title-matches existing '{}', updated",
                     slug, title, actualSlug);
-            return false;
+            return pcLocal != null && pcLocal.previousPages.containsKey(actualSlug);
         }
 
         // Fallback 0: cross-spelling canonical match (DB has same concept under different slug)
@@ -1718,7 +1715,7 @@ public class WikiProcessingService {
             afterPagePersisted(existingByCanonical.getId(), kbId, pageType, metadataNode, dependsOnNode, true);
             log.info("[Wiki] Phase B create slug='{}' canonical-matches existing '{}', updated",
                     slug, actualSlug);
-            return false;
+            return pcLocal != null && pcLocal.previousPages.containsKey(actualSlug);
         }
 
         // Fallback 0.25: in-flight title-claim arbitration across parallel pages.
@@ -1727,7 +1724,6 @@ public class WikiProcessingService {
         // lookup (the row isn't committed yet) and insert two rows — title has no
         // DB unique constraint, so DuplicateKey won't catch it. The first to claim
         // the canonical title wins; losers redirect their content into the winner.
-        ProgressCounter pcLocal = progressCounters.get(rawId);
         String canonicalTitle = WikiPageService.canonicalTitle(title);
         if (pcLocal != null && !canonicalTitle.isEmpty()) {
             final String claimingSlug = slug;
@@ -1776,7 +1772,7 @@ public class WikiProcessingService {
             pageService.mergeSourceLineage(existing.getId(), rawId, raw.getTitle());
             afterPagePersisted(existing.getId(), kbId, pageType, metadataNode, dependsOnNode, true);
             log.info("[Wiki] Phase B create page slug='{}' done (updated existing)", slug);
-            return false;
+            return pcLocal != null && pcLocal.previousPages.containsKey(slug);
         }
 
         String sourceRawIds = "[" + rawId + "]";
@@ -2073,7 +2069,10 @@ public class WikiProcessingService {
         // Merging a 3000-char page + 30K chunk blows past the limit → truncated JSON → parse failure.
         // 1800 chars ≈ ~600 tokens, leaving ample room for the chunk and response.
         final int MAX_EXISTING_CHARS = 1800;
-        String rawExisting = existing.getContent() != null ? existing.getContent() : "";
+        ProgressCounter run = progressCounters.get(rawId);
+        boolean replacing = run != null && existing.getVersion() != null
+                && existing.getVersion().equals(run.previousPages.get(existing.getSlug()));
+        String rawExisting = !replacing && existing.getContent() != null ? existing.getContent() : "";
         String trimmedExisting = rawExisting.length() > MAX_EXISTING_CHARS
                 ? rawExisting.substring(0, MAX_EXISTING_CHARS) + "\n...(内容已截断，请基于以上内容合并新信息)"
                 : rawExisting;
@@ -2209,7 +2208,7 @@ public class WikiProcessingService {
         // whitelist of slugs that already exist in the KB. Generation prompts
         // downstream see the validated whitelist via `documentMap`, which lets
         // them link confidently instead of inventing targets.
-        String existingPagesIndex = buildExistingPagesIndex(kb.getId());
+        String existingPagesIndex = buildExistingPagesIndex(kb.getId(), raw.getId());
         String system = PromptLoader.loadPrompt("wiki/analyze-system");
         String userTemplate = PromptLoader.loadPrompt("wiki/analyze-user");
         String user = userTemplate
@@ -2343,7 +2342,10 @@ public class WikiProcessingService {
      * to delete the title-fallback once content has been regenerated under
      * the slug-first prompt.
      */
-    private String buildExistingPagesIndex(Long kbId) {
+    private String buildExistingPagesIndex(Long kbId, Long rawId) {
+        ProgressCounter run = progressCounters.get(rawId);
+        // Parallel retries can still see stale summaries from other files in the batch.
+        if (run != null && run.refreshing) return "（暂无已有页面）";
         List<WikiPageEntity> summaries = pageService.listSummaries(kbId);
         if (summaries.isEmpty()) {
             return "（暂无已有页面）";
@@ -2926,7 +2928,7 @@ public class WikiProcessingService {
         if (textContent == null || textContent.isBlank()) return;
 
         // Use existing two-phase single-page create logic
-        String existingPagesIndex = buildExistingPagesIndex(kb.getId());
+        String existingPagesIndex = buildExistingPagesIndex(kb.getId(), raw.getId());
         String configContent = kb.getConfigContent() != null ? kb.getConfigContent() : "";
         String createSystem = PromptLoader.loadPrompt("wiki/create-page-system")
                 .replace("{page_type_instructions}",
