@@ -15,6 +15,7 @@ import vip.mate.llm.repository.ModelConfigMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
@@ -85,6 +86,27 @@ class ModelConfigServiceResolveModelTest {
         doReturn(fallback).when(resolver).getDefaultModel();
 
         assertEquals(fallback, resolver.resolveModel("@gateway/model"));
+        verify(modelConfigMapper, never()).selectOne(any());
+    }
+
+    @Test
+    void conversationPinRejectsDisabledProvidersAndNonChatModels() {
+        ModelConfigService resolver = spy(service);
+        ModelConfigEntity model = chatModel("gateway", "model", false);
+        doReturn(model).when(resolver).findEnabledModel("gateway", "model");
+        when(modelProviderService.isProviderEnabledAndConfigured("gateway")).thenReturn(false, true);
+
+        assertNull(resolver.findAvailableChatModel("gateway", "model"));
+        model.setModelType("embedding");
+        assertNull(resolver.findAvailableChatModel("gateway", "model"));
+        model.setModelType(null);
+        assertEquals(model, resolver.findAvailableChatModel("gateway", "model"));
+    }
+
+    @Test
+    void incompleteConversationPinDoesNotQueryModels() {
+        assertNull(service.findAvailableChatModel(null, "model"));
+        assertNull(service.findAvailableChatModel("gateway", " "));
         verify(modelConfigMapper, never()).selectOne(any());
     }
 

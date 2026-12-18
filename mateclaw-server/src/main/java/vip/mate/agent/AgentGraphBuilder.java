@@ -280,44 +280,6 @@ public class AgentGraphBuilder {
     }
 
     /**
-     * Resolve the model the runtime should use, honouring the precedence
-     * <em>conversation pin &gt; Agent model override &gt; global default</em>.
-     * A conversation pin that no longer resolves to an enabled model (the model
-     * was disabled or deleted after it was picked) silently degrades to the
-     * Agent / global default rather than failing the chat.
-     */
-    private ModelConfigEntity resolveRuntimeBaseModel(String modelProvider, String modelName,
-                                                      String agentModelName) {
-        if (modelProvider != null && !modelProvider.isBlank()
-                && modelName != null && !modelName.isBlank()) {
-            ModelConfigEntity pinned = modelConfigService.findEnabledModel(modelProvider, modelName);
-            if (pinned != null) {
-                return pinned;
-            }
-            log.info("Conversation model pin {}/{} is no longer an enabled model — "
-                    + "falling back to the Agent / global default", modelProvider, modelName);
-        }
-        return modelConfigService.resolveModel(agentModelName);
-    }
-
-    /**
-     * True iff the caller passed a complete (provider, model) pin AND that
-     * pair resolves to an enabled model row. Used by {@link #build} to decide
-     * whether the explicit pick should bypass capability-driven routing.
-     */
-    private boolean pinResolvesToEnabledModel(String modelProvider, String modelName) {
-        if (modelProvider == null || modelProvider.isBlank()
-                || modelName == null || modelName.isBlank()) {
-            return false;
-        }
-        try {
-            return modelConfigService.findEnabledModel(modelProvider, modelName) != null;
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    /**
      * True when the Agent declared its own modelName and that name resolved to
      * a real enabled row (rather than silently falling back to the system default).
      */
@@ -374,19 +336,15 @@ public class AgentGraphBuilder {
         Set<String> boundTools = agentBindingService.getEffectiveToolNames(entity.getId());
         toolSet = toolSet.withAllowedToolsOnly(boundTools); // null = 全局默认
 
-        // Resolve the base model with the precedence: per-conversation pin >
-        // per-Agent model override > global default. resolveRuntimeBaseModel
-        // looks up enabled-only models and silently degrades an unmatched pin /
-        // override to the global default, preserving the legacy behaviour for
-        // Agents and conversations without an explicit choice.
+        // Use one lookup for both model selection and the decision to bypass routing.
         ModelConfigEntity globalDefault;
         boolean explicitPinHonoured;
         boolean agentOverrideHonoured;
         try {
-            explicitPinHonoured = pinResolvesToEnabledModel(modelProvider, modelName);
-            globalDefault = resolveRuntimeBaseModel(modelProvider, modelName, entity.getModelName());
-            agentOverrideHonoured = !explicitPinHonoured
-                    && agentModelOverrideResolved(entity, globalDefault);
+            ModelConfigEntity pinned = modelConfigService.findAvailableChatModel(modelProvider, modelName);
+            explicitPinHonoured = pinned != null;
+            globalDefault = explicitPinHonoured ? pinned : modelConfigService.resolveModel(entity.getModelName());
+            agentOverrideHonoured = !explicitPinHonoured && agentModelOverrideResolved(entity, globalDefault);
         } catch (Exception e) {
             throw new MateClawException("err.agent.no_default_model", "无法构建 Agent：请先在「设置 → 模型」中配置并启用默认模型");
         }

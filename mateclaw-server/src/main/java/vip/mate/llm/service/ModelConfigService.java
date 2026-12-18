@@ -379,8 +379,8 @@ public class ModelConfigService {
         if (StringUtils.hasText(agentModelName)) {
             AgentModelPin pin = AgentModelPin.parse(agentModelName);
             if (pin != null) {
-                ModelConfigEntity pinned = findEnabledModel(pin.provider(), pin.modelName());
-                if (pinned != null && isProviderEnabledAndConfigured(pin.provider())) {
+                ModelConfigEntity pinned = findAvailableChatModel(pin.provider(), pin.modelName());
+                if (pinned != null) {
                     return pinned;
                 }
                 return getDefaultModel();
@@ -394,6 +394,15 @@ public class ModelConfigService {
             }
         }
         return getDefaultModel();
+    }
+
+    /** Agent and conversation pins must resolve to a usable chat model. */
+    public ModelConfigEntity findAvailableChatModel(String provider, String modelName) {
+        ModelConfigEntity model = findEnabledModel(provider, modelName);
+        if (model == null || (model.getModelType() != null && !"chat".equals(model.getModelType()))) {
+            return null;
+        }
+        return isProviderEnabledAndConfigured(provider) ? model : null;
     }
 
     /**
