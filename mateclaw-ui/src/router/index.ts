@@ -193,6 +193,12 @@ const router = createRouter({
             },
             // Workspace management
             {
+              path: 'tracing',
+              name: 'SettingsTracing',
+              component: () => import('@/views/Settings/Tracing/index.vue'),
+              meta: { title: 'Settings - Tracing', requiredCapability: 'manage:settings' },
+            },
+            {
               path: 'workspaces',
               name: 'SettingsWorkspaces',
               component: () => import('@/views/Security/Workspaces/index.vue'),

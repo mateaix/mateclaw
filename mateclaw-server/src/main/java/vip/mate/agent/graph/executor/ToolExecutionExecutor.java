@@ -1,5 +1,10 @@
 package vip.mate.agent.graph.executor;
 
+import io.micrometer.context.ContextExecutorService;
+import io.micrometer.context.ContextSnapshotFactory;
+import vip.mate.observability.AgentObservationService;
+import java.util.function.Supplier;
+
 import vip.mate.workspace.core.service.MemberFileIsolation;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -58,14 +63,19 @@ import java.util.regex.Pattern;
  */
 @Slf4j
 public class ToolExecutionExecutor {
+    private AgentObservationService tracing;
+
+    public void setTracing(AgentObservationService tracing) {
+        this.tracing = tracing;
+    }
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     // JDK 21 virtual threads: no blocking stall for I/O-bound tools.
     // Each tool invocation gets its own lightweight carrier thread.
     // Named threads (matching HookDispatcher convention) for log traceability.
     private static final ExecutorService TOOL_EXECUTOR =
-            Executors.newThreadPerTaskExecutor(
-                    Thread.ofVirtual().name("tool-executor-", 0).factory());
+            ContextExecutorService.wrap(Executors.newThreadPerTaskExecutor(
+                    Thread.ofVirtual().name("tool-executor-", 0).factory()), ContextSnapshotFactory.builder().build());
 
     /**
      * Legacy hardcoded unsafe set, kept as a fallback when no
@@ -1968,8 +1978,12 @@ public class ToolExecutionExecutor {
                     batchAborted.check();
                     throwIfStopRequested(scoped.conversationId());
                     entered.set(true);
-                    String result = executionEvidenceRecorder == null ? callback.call(arguments, scopedContext)
+                    Supplier<String> call = () -> executionEvidenceRecorder == null ? callback.call(arguments, scopedContext)
                             : executionEvidenceRecorder.invoke(callback, arguments, scopedContext, invocationKey, providerCallId);
+                    String result = tracing == null ? call.get() : tracing.tool(toolName, arguments, call, () -> {
+                        var capture = McpToolResultCapture.from(scopedContext);
+                        return capture != null && capture.isError();
+                    });
                     batchAborted.check();
                     return result;
                 } finally {

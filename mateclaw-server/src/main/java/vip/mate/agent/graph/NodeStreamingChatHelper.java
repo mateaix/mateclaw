@@ -1,5 +1,8 @@
 package vip.mate.agent.graph;
 
+import vip.mate.observability.AgentObservationService;
+import java.util.function.Supplier;
+
 import vip.mate.llm.chatmodel.ChatModelDefaults;
 import vip.mate.llm.chatmodel.AssistantMessageParts;
 import org.springframework.ai.chat.messages.part.ReasoningPart;
@@ -63,6 +66,11 @@ import java.util.function.Consumer;
  */
 @Slf4j
 public class NodeStreamingChatHelper {
+    private AgentObservationService tracing;
+
+    public void setTracing(AgentObservationService tracing) {
+        this.tracing = tracing;
+    }
 
     private final ChatStreamTracker streamTracker;
 
@@ -1236,6 +1244,16 @@ public class NodeStreamingChatHelper {
             }
         }
 
+        Supplier<StreamResult> call = () -> executeAttempt(chatModel, prompt, conversationId, phase,
+                publicationMode, attempt, primaryCall, retryTypeRef, retryHintRef, providerId);
+        return tracing == null ? call.get() : tracing.generation(chatModel, prompt, phase, attempt, call);
+    }
+
+    private StreamResult executeAttempt(ChatModel chatModel, Prompt prompt, String conversationId, String phase,
+                                        PublicationMode publicationMode, int attempt, boolean primaryCall,
+                                        AtomicReference<ErrorType> retryTypeRef,
+                                        AtomicReference<Long> retryHintRef, String providerId) {
+        boolean broadcast = publicationMode != PublicationMode.SILENT;
         StringBuilder contentAccum = new StringBuilder();
         StringBuilder thinkingAccum = new StringBuilder();
         List<ToolCallAccumulator> toolCallAccumulators = new ArrayList<>();
@@ -1314,7 +1332,9 @@ public class NodeStreamingChatHelper {
 
         // Shared handling for a thinking delta, regardless of origin
         // (structured reasoningContent metadata or inline-tag extraction).
+        Runnable firstToken = tracing == null ? () -> {} : tracing.firstTokenCallback();
         Consumer<String> onThinkingDelta = thinkingDelta -> {
+            firstToken.run();
             // First-token signaling fires for thinking too — UI
             // shows "thinking" activity before any content streams.
             if (broadcast && streamTracker != null
@@ -1436,6 +1456,7 @@ public class NodeStreamingChatHelper {
 
                     // 3. content delta（已剥离 <think> 内文本）
                     if (contentDelta != null && !contentDelta.isEmpty()) {
+                        firstToken.run();
                         // First content delta closes the thinking phase if one
                         // was open, and arms first-token heartbeat relaxation.
                         if (broadcast && streamTracker != null
@@ -1531,6 +1552,7 @@ public class NodeStreamingChatHelper {
                         }
                     }
                 })
+                .contextCapture()
                 .subscribe(
                         chunk -> { /* 处理逻辑已在 doOnNext 中完成 */ },
                         err -> { errorRef.set(err); latch.countDown(); },

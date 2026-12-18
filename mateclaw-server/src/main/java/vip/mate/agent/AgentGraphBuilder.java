@@ -1,5 +1,7 @@
 package vip.mate.agent;
 
+import vip.mate.observability.AgentObservationService;
+
 import vip.mate.goal.service.GoalDecisionAdapter;
 import vip.mate.planning.service.AgentRoutingDecisionAdapter;
 
@@ -101,6 +103,8 @@ import java.util.Set;
 @Component
 @RequiredArgsConstructor
 public class AgentGraphBuilder {
+    @Autowired(required = false)
+    private AgentObservationService tracing;
     @Autowired
     private vip.mate.team.service.TeamCoordinatorPolicy coordinatorPolicy;
 
@@ -738,6 +742,8 @@ public class AgentGraphBuilder {
             executor.setProgressContext(progressContext);
             executor.setExecutionEvidenceRecorder(executionEvidenceRecorder);
             executor.setExecutionCheckpoint(executionCheckpoint);
+            executor.setTracing(tracing);
+            streamingHelper.setTracing(tracing);
             // Optional: route child-agent denied-tool audit events through
             // the audit pipeline. Null when audit is not wired (legacy / test).
             if (auditEventService != null) {
@@ -907,6 +913,8 @@ public class AgentGraphBuilder {
             executor.setProgressContext(progressContext);
             executor.setExecutionEvidenceRecorder(executionEvidenceRecorder);
             executor.setExecutionCheckpoint(executionCheckpoint);
+            executor.setTracing(tracing);
+            streamingHelper.setTracing(tracing);
             // Optional: route child-agent denied-tool audit events through
             // the audit pipeline. Null when audit is not wired (legacy / test).
             if (auditEventService != null) {

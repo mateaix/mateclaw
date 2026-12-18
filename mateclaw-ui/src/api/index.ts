@@ -840,6 +840,28 @@ export const dshApi = {
   disable: () => http.post('/admin/dsh/disable'),
 }
 
+// ==================== Workspace tracing ====================
+export interface TracingSettings {
+  workspaceId: string
+  version: string
+  enabled: boolean
+  host: string
+  publicKey: string
+  hasSecret: boolean
+  agentScope: 'ALL' | 'SELECTED'
+  agentIds: string[]
+  content: Record<'title' | 'chat' | 'llm' | 'reasoning' | 'tools' | 'mcp', boolean>
+}
+
+type TracingRequest = Omit<TracingSettings, 'hasSecret'> & { secretKey: string }
+export const tracingApi = {
+  get: (workspaceId: string) => http.get<TracingSettings>('/settings/tracing', { params: { workspaceId } }),
+  save: (data: TracingRequest) => http.put<TracingSettings>('/settings/tracing', data),
+  test: (data: TracingRequest) => http.post<{ success: boolean; status: number; elapsedMs: number }>(
+    '/settings/tracing/test', data
+  ),
+}
+
 // ==================== Global outbound proxy ====================
 export const proxyApi = {
   get: () => http.get('/settings/proxy'),

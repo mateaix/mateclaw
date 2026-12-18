@@ -1,5 +1,8 @@
 package vip.mate.workspace.core.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import vip.mate.observability.LangfuseSettingsService;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -36,6 +39,8 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class WorkspaceService {
+    @Autowired(required = false)
+    private LangfuseSettingsService tracing;
 
     private final WorkspaceMapper workspaceMapper;
     private final WorkspaceMemberMapper memberMapper;
@@ -243,6 +248,7 @@ public class WorkspaceService {
                     "工作区下还有 " + kbCount + " 个知识库，请先删除知识库再删除工作区");
         }
         workspaceMapper.deleteById(id);
+        if (tracing != null) tracing.remove(id);
         log.info("Deleted workspace: {} (id={})", existing.getName(), id);
     }
 
