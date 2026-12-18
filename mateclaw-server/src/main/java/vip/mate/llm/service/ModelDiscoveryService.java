@@ -186,7 +186,7 @@ public class ModelDiscoveryService {
         }
 
         ModelProtocol protocol = ModelProtocol.fromChatModel(provider.getChatModel());
-        List<ModelInfoDTO> discovered = fetchRemoteModels(provider, protocol);
+        List<ModelInfoDTO> discovered = uniqueModels(fetchRemoteModels(provider, protocol));
 
         // Layer 2: Protocol-aware allow/deny filtering. The listing endpoint
         // (compatible-mode /v1/models for DashScope) often returns models that
@@ -215,6 +215,18 @@ public class ModelDiscoveryService {
                 .toList();
 
         return new DiscoverResult(discovered, newModels, discovered.size(), newModels.size());
+    }
+
+    // Overlapping pages and aliases can repeat the same ID. Probe it only once.
+    static List<ModelInfoDTO> uniqueModels(List<ModelInfoDTO> models) {
+        Map<String, ModelInfoDTO> byId = new LinkedHashMap<>();
+        for (ModelInfoDTO model : models) {
+            if (model == null || !StringUtils.hasText(model.getId())) continue;
+            String id = model.getId().strip();
+            model.setId(id);
+            byId.putIfAbsent(id, model);
+        }
+        return new ArrayList<>(byId.values());
     }
 
     /**
@@ -418,7 +430,8 @@ public class ModelDiscoveryService {
         int skipped = 0;
         for (String modelId : modelIds) {
             if (modelId == null || modelId.isBlank()) continue;
-            if (existingIds.contains(modelId)) continue;
+            modelId = modelId.strip();
+            if (isEmbeddingModelId(modelId) || !existingIds.add(modelId)) continue;
             // Defense-in-depth: never add a DashScope model that fails the protocol-aware check
             if (protocol == ModelProtocol.DASHSCOPE_NATIVE && !isDashScopeModelIdAcceptable(modelId)) {
                 log.warn("[ModelDiscovery] Refusing to add {} — blocked by DashScope native protocol filter", modelId);
