@@ -45,6 +45,7 @@ MateClaw doesn't care which LLM you use. It talks to every mainstream provider t
 | **LM Studio** | Any GGUF model | openai | OpenAI-compatible server |
 | **llama.cpp** | Any GGUF model | openai | Via llama-server |
 | **MLX** | Apple Silicon via mlx-lm | openai | mlx-lm's OpenAI-compatible server |
+| **Rapid-MLX** | MLX models on Apple Silicon (e.g. `mlx-community/Qwen3.5-4B-MLX-4bit`) | openai | `rapid-mlx serve <model> --port 8000`; preset to `http://127.0.0.1:8000/v1` |
 
 ### Protocol adapters
 
@@ -52,7 +53,7 @@ Five protocols cover everything:
 
 | Protocol | Used by |
 |----------|---------|
-| **OpenAI** | OpenAI, Kimi, DeepSeek, Zhipu, OpenRouter, LM Studio, llama.cpp, MLX |
+| **OpenAI** | OpenAI, Kimi, DeepSeek, Zhipu, OpenRouter, LM Studio, llama.cpp, MLX, Rapid-MLX |
 | **Anthropic** | Claude family, MiniMax |
 | **DashScope** | Qwen family |
 | **Gemini** | Google Gemini family |
@@ -105,7 +106,7 @@ Configure it under `Settings → Models → Add Provider`, pick the **Gemini** p
 
 You don't need to see 16 providers. You need **one that works.**
 
-`Settings → Models → Add Provider` opens a drawer with the full catalog. Local runtimes (Ollama, LM Studio, llama.cpp, MLX — no API key required) appear first; cloud providers (DashScope, OpenAI, Anthropic, DeepSeek, etc.) follow.
+`Settings → Models → Add Provider` opens a drawer with the full catalog. Local runtimes (Ollama, LM Studio, llama.cpp, MLX, Rapid-MLX — no API key required) appear first; cloud providers (DashScope, OpenAI, Anthropic, DeepSeek, etc.) follow.
 
 Three steps:
 
