@@ -312,6 +312,7 @@ let cachedAgents: import('@/types').Agent[] = []
 </script>
 
 <script setup lang="ts">
+import { useAgentCapabilities } from '@/composables/chat/useAgentCapabilities'
 import { findAgentModel } from '@/utils/agentModelPin'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
@@ -474,7 +475,16 @@ const uploadingAttachment = ref(false)
 // Per-agent capability snapshot for the multimodal routing hint above the
 // input box. Refetched whenever the active agent changes; cached locally to
 // avoid an extra request per attachment change.
-const agentCapabilities = ref<import('@/types').AgentCapabilities | null>(null)
+const agentCapabilities = useAgentCapabilities(
+  selectedAgentId,
+  async id => (await agentApi.getCapabilities(id)).data,
+  () => {
+    const conv = conversations.value.find(c => c.conversationId === currentConversationId.value)
+    if (!(conv?.modelProvider && conv?.modelName) && !userPickedModel.value) {
+      applyConversationModel(conv)
+    }
+  },
+)
 
 // 思考模式：只有两个状态 — 开或关
 const thinkingEnabled = ref(localStorage.getItem('mateclaw_thinking') !== 'off')
@@ -617,7 +627,7 @@ function agentSeedModel(): { providerId: string; model: string } | null {
 /**
  * Point the model selector at the model this conversation should run, honouring
  * the same precedence the backend uses when it resolves the runtime model
- * (see AgentGraphBuilder.resolveRuntimeBaseModel):
+ * (see AgentGraphBuilder.build):
  *
  *   conversation pin  >  selected agent's model override  >  global default
  *
@@ -636,9 +646,7 @@ function applyConversationModel(conv?: Conversation | null) {
     activeModels.value = { activeLlm: { providerId: agentModel.providerId, model: agentModel.model } }
     return
   }
-  if (globalDefaultModel.value) {
-    activeModels.value = { activeLlm: { ...globalDefaultModel.value } }
-  }
+  activeModels.value = globalDefaultModel.value ? { activeLlm: { ...globalDefaultModel.value } } : null
 }
 
 /**
@@ -1594,30 +1602,6 @@ function onGoalSystemLineDismiss() {
     goalStore.clearRecentTerminal(currentConversationId.value)
   }
 }
-
-// Refetch agent capabilities (modalities + sidecar config) on agent change so
-// the multimodal routing hint above the input box can react synchronously when
-// the user attaches an image / video.
-watch(selectedAgentId, async (id) => {
-  if (!id) { agentCapabilities.value = null; return }
-  try {
-    const res: any = await agentApi.getCapabilities(id)
-    agentCapabilities.value = res.data || null
-    // The capability fetch is async and typically resolves AFTER the
-    // synchronous newConversation()/applyConversationModel() that ran on this
-    // same agent switch (which fell back to the global default because caps
-    // weren't loaded yet). Re-seed now that we know the agent's resolved model
-    // — but only for a conversation with no server-side pin and where the user
-    // hasn't manually picked a model, so we never clobber an explicit choice.
-    const conv = conversations.value.find(c => c.conversationId === currentConversationId.value)
-    const hasServerPin = !!(conv?.modelProvider && conv?.modelName)
-    if (!hasServerPin && !userPickedModel.value) {
-      applyConversationModel(conv)
-    }
-  } catch {
-    agentCapabilities.value = null
-  }
-}, { immediate: true })
 
 // ============ 方法 ============
 async function loadAgents() {
