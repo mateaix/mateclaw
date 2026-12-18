@@ -2,11 +2,15 @@ package vip.mate.agent;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import vip.mate.agent.model.AgentEntity;
+import vip.mate.llm.model.ModelConfigEntity;
 import vip.mate.llm.routing.ProviderModelRef;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies the preferred-model chain planning used by
@@ -18,6 +22,32 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * entry.
  */
 class AgentGraphBuilderPreferenceTest {
+
+    @Test
+    void onlyTheSelectedProviderAndModelBypassCapabilityRouting() {
+        AgentEntity agent = new AgentEntity();
+        agent.setModelName("@gateway/vendor/model");
+        ModelConfigEntity resolved = new ModelConfigEntity();
+        resolved.setProvider("gateway");
+        resolved.setModelName("vendor/model");
+        assertTrue(AgentGraphBuilder.agentModelOverrideResolved(agent, resolved));
+
+        resolved.setProvider("other");
+        assertFalse(AgentGraphBuilder.agentModelOverrideResolved(agent, resolved));
+        resolved.setProvider("gateway");
+        resolved.setModelName("vendor/alternative");
+        assertFalse(AgentGraphBuilder.agentModelOverrideResolved(agent, resolved));
+    }
+
+    @Test
+    void legacyOverridesKeepTheirCaseInsensitiveNameMatch() {
+        AgentEntity agent = new AgentEntity();
+        ModelConfigEntity resolved = new ModelConfigEntity();
+        resolved.setModelName("vendor/model");
+        assertFalse(AgentGraphBuilder.agentModelOverrideResolved(agent, resolved));
+        agent.setModelName("Vendor/Model");
+        assertTrue(AgentGraphBuilder.agentModelOverrideResolved(agent, resolved));
+    }
 
     private static ProviderModelRef ref(String providerId, Long modelId) {
         return new ProviderModelRef(providerId, modelId);

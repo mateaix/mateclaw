@@ -50,6 +50,7 @@ import vip.mate.llm.chatmodel.HttpTimeouts;
 import vip.mate.llm.chatmodel.OpenAiCompatibleChatModelBuilder;
 import vip.mate.llm.chatmodel.ProviderGenerateKwargs;
 import vip.mate.llm.chatmodel.ReasoningEffortResolver;
+import vip.mate.llm.model.AgentModelPin;
 import vip.mate.llm.model.ModelConfigEntity;
 import vip.mate.llm.model.ModelFamily;
 import vip.mate.llm.model.ModelProtocol;
@@ -316,11 +317,12 @@ public class AgentGraphBuilder {
      * True when the Agent declared its own modelName and that name resolved to
      * a real enabled row (rather than silently falling back to the system default).
      */
-    private boolean agentModelOverrideResolved(AgentEntity entity, ModelConfigEntity resolved) {
+    static boolean agentModelOverrideResolved(AgentEntity entity, ModelConfigEntity resolved) {
         if (entity == null || resolved == null) return false;
         String agentModelName = entity.getModelName();
         if (agentModelName == null || agentModelName.isBlank()) return false;
-        return agentModelName.equalsIgnoreCase(resolved.getModelName());
+        AgentModelPin pin = AgentModelPin.parse(agentModelName);
+        return pin != null ? pin.matches(resolved) : agentModelName.equalsIgnoreCase(resolved.getModelName());
     }
 
     /**

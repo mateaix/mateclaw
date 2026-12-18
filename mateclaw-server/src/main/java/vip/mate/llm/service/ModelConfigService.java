@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import vip.mate.exception.MateClawException;
 import vip.mate.llm.event.ModelConfigChangedEvent;
+import vip.mate.llm.model.AgentModelPin;
 import vip.mate.llm.model.ModelConfigEntity;
 import vip.mate.llm.repository.ModelConfigMapper;
 
@@ -376,13 +377,10 @@ public class ModelConfigService {
 
     public ModelConfigEntity resolveModel(String agentModelName) {
         if (StringUtils.hasText(agentModelName)) {
-            // Reserve @provider/model for explicit agent pins. Legacy IDs can contain slashes.
-            int separator = agentModelName.indexOf('/');
-            if (agentModelName.startsWith("@") && separator > 1) {
-                String provider = agentModelName.substring(1, separator);
-                String name = agentModelName.substring(separator + 1);
-                ModelConfigEntity pinned = findEnabledModel(provider, name);
-                if (pinned != null && isProviderEnabledAndConfigured(provider)) {
+            AgentModelPin pin = AgentModelPin.parse(agentModelName);
+            if (pin != null) {
+                ModelConfigEntity pinned = findEnabledModel(pin.provider(), pin.modelName());
+                if (pinned != null && isProviderEnabledAndConfigured(pin.provider())) {
                     return pinned;
                 }
                 return getDefaultModel();
