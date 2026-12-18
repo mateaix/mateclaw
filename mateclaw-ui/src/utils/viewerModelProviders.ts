@@ -5,6 +5,12 @@ export interface ProviderOption {
   name: string
 }
 
+/** Keep database IDs intact for agent fallback preferences. */
+export function selectableModels(options: ProviderOption[], models: ModelConfig[]): ModelConfig[] {
+  const configured = new Set(options.map(option => option.id))
+  return models.filter(model => model.enabled && model.provider && model.modelName && configured.has(model.provider))
+}
+
 /**
  * Build the credential-free provider shape consumed by the chat model picker.
  *
@@ -19,8 +25,7 @@ export function buildViewerModelProviders(
 ): ProviderInfo[] {
   const modelsByProvider = new Map<string, ProviderModelInfo[]>()
 
-  for (const model of enabledModels) {
-    if (!model.enabled || !model.provider || !model.modelName) continue
+  for (const model of selectableModels(options, enabledModels)) {
     const models = modelsByProvider.get(model.provider) || []
     models.push({ id: model.modelName, name: model.name || model.modelName })
     modelsByProvider.set(model.provider, models)

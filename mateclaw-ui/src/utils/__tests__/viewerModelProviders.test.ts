@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ModelConfig } from '@/types'
-import { buildViewerModelProviders } from '@/utils/viewerModelProviders'
+import { buildViewerModelProviders, selectableModels } from '@/utils/viewerModelProviders'
 
 function model(overrides: Partial<ModelConfig> = {}): ModelConfig {
   return {
@@ -52,5 +52,20 @@ describe('buildViewerModelProviders', () => {
     expect(provider).not.toHaveProperty('apiKey')
     expect(provider).not.toHaveProperty('baseUrl')
     expect(provider).not.toHaveProperty('generateKwargs')
+  })
+})
+
+describe('selectableModels', () => {
+  it('keeps only configured providers and preserves exact IDs for fallback bindings', () => {
+    const selected = model({ id: '90071992547409931', modelName: 'vendor/chat' })
+    const options = [{ id: 'openai', name: 'OpenAI' }]
+    const models = [
+      model({ provider: 'disabled', modelName: 'vendor/chat' }),
+      model({ enabled: false }),
+      model({ modelName: '' }),
+      selected,
+    ]
+    expect(selectableModels(options, models)).toEqual([selected])
+    expect(selectableModels([], models)).toEqual([])
   })
 })

@@ -744,6 +744,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import { selectableModels } from '@/utils/viewerModelProviders'
 import AgentModelPicker from '@/components/agent/AgentModelPicker.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -1311,14 +1312,20 @@ async function loadAgents() {
 async function loadAvailableModels() {
   const request = ++modelRequest
   availableModels.value = []
+  availableProviders.value = []
   try {
-    const res: any = await modelApi.listEnabled()
+    const [models, providers] = await Promise.all([
+      modelApi.listEnabled(),
+      modelApi.listProviderOptions(),
+    ])
     if (request !== modelRequest) return
-    availableModels.value = (res.data || []).map((m: any) => ({
-      id: m.id,
-      name: m.name,
-      provider: m.provider,
-      modelName: m.modelName,
+    const options = providers.data || []
+    availableProviders.value = options
+    availableModels.value = selectableModels(options, models.data || []).map(model => ({
+      id: String(model.id),
+      name: model.name,
+      provider: model.provider,
+      modelName: model.modelName,
     }))
   } catch {
     if (request === modelRequest) mcToast.error(t('agents.messages.modelLoadFailed'))
@@ -1460,9 +1467,9 @@ async function openEditModal(agent: Agent) {
   toolBindingSearch.value = ''
   showModal.value = true
 
-  // Load available skills/tools/providers and current bindings in parallel
+  // Load available skills/tools and current bindings in parallel
   try {
-    const [skillsRes, toolsRes, providersRes, boundSkillsRes, boundToolsRes, providerPrefsRes] = await Promise.all([
+    const [skillsRes, toolsRes, boundSkillsRes, boundToolsRes, providerPrefsRes] = await Promise.all([
       // RFC-042: /skills is now paginated; binding dropdown only needs enabled skills,
       // so listEnabled() is both semantically correct and shape-stable (returns array).
       skillApi.listEnabled(),
@@ -1470,20 +1477,12 @@ async function openEditModal(agent: Agent) {
       // tools, with stale/available flags so the picker
       // matches the runtime callback set exactly.
       toolApi.listAvailable(),
-      // Options, not the full provider list: /models is admin-only, and a
-      // workspace member editing an agent would 403 and fail this whole batch.
-      modelApi.listProviderOptions(),
       agentBindingApi.listSkills(agent.id),
       agentBindingApi.listTools(agent.id),
       agentBindingApi.listProviderPreferences(agent.id),
     ])
     availableSkills.value = (skillsRes as any).data || []
     availableTools.value = (toolsRes as any).data || []
-    // Pool of providers the user has actually configured — no point letting an
-    // agent prefer a provider that doesn't exist on this deployment. The
-    // options endpoint already drops unconfigured rows.
-    availableProviders.value = ((providersRes as any).data || [])
-      .map((p: any) => ({ id: p.id, name: p.name }))
     selectedSkillIds.value = ((boundSkillsRes as any).data || [])
       .filter((b: any) => b.enabled)
       .map((b: any) => b.skillId)
