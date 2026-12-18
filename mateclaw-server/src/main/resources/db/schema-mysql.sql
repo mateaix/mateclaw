@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS mate_agent (
     description    TEXT,
     agent_type     VARCHAR(32)  NOT NULL DEFAULT 'react',
     system_prompt  TEXT,
-    model_name     VARCHAR(128),
+    model_name     VARCHAR(256),
     max_iterations INT          NOT NULL DEFAULT 10,
     enabled        TINYINT(1)   NOT NULL DEFAULT 1,
     icon           VARCHAR(256),
