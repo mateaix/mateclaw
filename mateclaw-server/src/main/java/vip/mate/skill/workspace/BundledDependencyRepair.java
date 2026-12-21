@@ -40,6 +40,15 @@ public final class BundledDependencyRepair {
         return patchedVersion.equals(version);
     }
 
+    public static boolean patchedManifest(SkillEntity skill) {
+        return targeted(skill.getName(), "SKILL.md") && canRepair(skill)
+                && appliesToVersion(skill.getName(), skill.getVersion());
+    }
+
+    public static boolean originalManifest(String name, String hash) {
+        return hash != null && hash.equals(ORIGINALS.get(name + "/SKILL.md"));
+    }
+
     static boolean targeted(String skill, String path) {
         return ORIGINALS.containsKey(skill + "/" + path);
     }

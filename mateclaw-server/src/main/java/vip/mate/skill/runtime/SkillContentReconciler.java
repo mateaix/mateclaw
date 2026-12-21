@@ -7,6 +7,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import vip.mate.skill.model.SkillEntity;
 import vip.mate.skill.repository.SkillMapper;
+import vip.mate.skill.service.SkillEvolutionPolicy;
+import vip.mate.skill.workspace.BundledDependencyRepair;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -17,6 +19,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
+import java.util.Objects;
 
 /**
  * Reconciles a skill's SKILL.md between its two stores: the canonical
@@ -45,7 +48,9 @@ import java.util.HexFormat;
  *       the file wins once: prior releases resolved runtime content from
  *       the directory, so the file reflects what was actually in effect.</li>
  *   <li>Both sides changed since last sync → DB wins; the losing file is
- *       kept as {@code SKILL.md.bak} before being overwritten.</li>
+ *       kept as {@code SKILL.md.bak} before being overwritten. During the
+ *       #715 builtin repair, independent edits stay in both stores and the
+ *       runtime reads the DB until the conflict is resolved.</li>
  * </ul>
  *
  * <p>All writes are idempotent and failure-tolerant: an IO or DB error
@@ -68,7 +73,7 @@ public class SkillContentReconciler {
     private final SkillMapper skillMapper;
 
     @Autowired
-    private vip.mate.skill.service.SkillEvolutionPolicy evolutionPolicy;
+    private SkillEvolutionPolicy evolutionPolicy;
 
     /** What the reconciliation pass did. */
     public enum Action {
@@ -82,11 +87,13 @@ public class SkillContentReconciler {
         MATERIALIZED_TO_FS,
         /** Both changed; DB won and the file edit was backed up. */
         CONFLICT_DB_WON,
+        /** Independent builtin edits remain in their respective stores. */
+        CONFLICT_PRESERVED,
         /** A store write failed; stores may still diverge. Retried next pass. */
         FAILED
     }
 
-    /** Reconciled content (the value both stores now agree on) + what happened. */
+    /** Runtime content and the reconciliation decision. */
     public record Outcome(String content, Action action) {}
 
     /**
@@ -100,7 +107,7 @@ public class SkillContentReconciler {
         return evolutionPolicy.executeDiskIngest(entity.getId(), fresh -> {
             entity.setLocked(fresh.getLocked()); entity.setSkillContent(fresh.getSkillContent());
             return reconcileUnchecked(entity, workspaceDir);
-        }, fresh -> new Outcome(fresh == null ? "" : java.util.Objects.toString(fresh.getSkillContent(), ""), Action.IN_SYNC));
+        }, fresh -> new Outcome(fresh == null ? "" : Objects.toString(fresh.getSkillContent(), ""), Action.IN_SYNC));
     }
     private Outcome reconcileUnchecked(SkillEntity entity, Path workspaceDir) {
         String dbContent = entity.getSkillContent() == null ? "" : entity.getSkillContent();
@@ -132,6 +139,25 @@ public class SkillContentReconciler {
 
         if (dbContent.isBlank()) {
             return ingest(entity, marker, fsContent, fsHash, Action.BACKFILLED_TO_DB);
+        }
+
+        // A release update can change either store before reconciliation runs. Do not
+        // mistake the shipped replacement for a second user edit, even on legacy nodes.
+        if (BundledDependencyRepair.patchedManifest(entity)
+                && (syncedHash == null || (!syncedHash.equals(dbHash) && !syncedHash.equals(fsHash)))) {
+            String name = entity.getName();
+            String releaseHash = bundledHash(name);
+            boolean dbOriginal = BundledDependencyRepair.originalManifest(name, dbHash);
+            boolean fsOriginal = BundledDependencyRepair.originalManifest(name, fsHash);
+            if (fsOriginal || (fsHash.equals(releaseHash) && !dbOriginal)) {
+                return materialize(entity, skillMd, marker, dbContent, dbHash, Action.MATERIALIZED_TO_FS);
+            }
+            if (dbHash.equals(releaseHash) || dbOriginal) {
+                return ingest(entity, marker, fsContent, fsHash, Action.INGESTED_TO_DB);
+            }
+            log.warn("Independent edits to builtin '{}': preserving DB and {}. Runtime uses DB until resolved.",
+                    name, skillMd);
+            return new Outcome(dbContent, Action.CONFLICT_PRESERVED);
         }
 
         // Both sides non-blank and different — use the marker to decide
@@ -181,7 +207,7 @@ public class SkillContentReconciler {
 
     private Outcome ingest(SkillEntity entity, Path marker, String fsContent, String fsHash, Action action) {
         if (!writeDb(entity, fsContent)) {
-            return new Outcome(java.util.Objects.toString(entity.getSkillContent(), ""), Action.FAILED);
+            return new Outcome(Objects.toString(entity.getSkillContent(), ""), Action.FAILED);
         }
         writeMarkerQuietly(marker, fsHash);
         log.info("Ingested workspace SKILL.md into skill_content for skill '{}' ({})",
@@ -225,6 +251,15 @@ public class SkillContentReconciler {
         } catch (Exception e) {
             log.warn("Failed to write skill_content for skill '{}': {}", entity.getName(), e.getMessage());
             return false;
+        }
+    }
+
+    private String bundledHash(String name) {
+        try (var input = getClass().getResourceAsStream("/skills/" + name + "/SKILL.md")) {
+            return input == null ? null : sha256(new String(input.readAllBytes(), StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            log.warn("Cannot identify bundled manifest for {}: {}", name, e.getMessage());
+            return null;
         }
     }
 

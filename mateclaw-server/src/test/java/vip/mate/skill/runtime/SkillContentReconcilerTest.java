@@ -23,6 +23,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Three-way SKILL.md reconciliation between the canonical DB column and
@@ -49,7 +50,7 @@ class SkillContentReconcilerTest {
     @BeforeEach
     void setUp() {
         skillMapper = mock(SkillMapper.class);
-        org.mockito.Mockito.when(skillMapper.update(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).thenReturn(1);
+        when(skillMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
         reconciler = new SkillContentReconciler(skillMapper);
     }
 
@@ -61,7 +62,7 @@ class SkillContentReconcilerTest {
         assertThat(Files.readString(workspaceDir.resolve("SKILL.md"))).isEqualTo("changed disk");
         reconciler.mirrorToDb(skill,"different explicit directory content");
         assertThat(skill.getSkillContent()).isEqualTo("canonical");
-        verify(skillMapper,never()).update(any(),any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        verify(skillMapper,never()).update(any(),any(Wrapper.class));
     }
 
     private SkillEntity entity(String dbContent) {
@@ -87,6 +88,52 @@ class SkillContentReconcilerTest {
 
     private String markerContent() throws IOException {
         return Files.readString(workspaceDir.resolve(SkillContentReconciler.SYNC_MARKER)).strip();
+    }
+
+    private SkillEntity bundled(String content) {
+        var skill = entity(content);
+        skill.setBuiltin(true);
+        skill.setName("news");
+        skill.setVersion("2.0.0");
+        return skill;
+    }
+
+    @Test
+    void securityUpgradeKeepsDiskEditAcrossRestarts() throws IOException {
+        String release = Files.readString(Path.of("src/main/resources/skills/news/SKILL.md"));
+        var skill = bundled(release);
+        writeFile("local edit");
+        Files.writeString(workspaceDir.resolve(SkillContentReconciler.SYNC_MARKER),
+                "4f911dfc7f24a04cdf06fd9c512b8f4983bf0152ac703ea4074ebef9193b6b0b");
+        assertThat(reconciler.reconcile(skill, workspaceDir).content()).isEqualTo("local edit");
+        assertThat(reconciler.reconcile(skill, workspaceDir).action()).isEqualTo(SkillContentReconciler.Action.IN_SYNC);
+        assertThat(fileContent()).isEqualTo("local edit");
+        assertThat(skill.getSkillContent()).isEqualTo("local edit");
+    }
+
+    @Test
+    void preservesIndependentBuiltinEditsWithAndWithoutMarker() throws IOException {
+        var skill = bundled("database edit");
+        writeFile("disk edit");
+        for (int i = 0; i < 2; i++) {
+            var outcome = reconciler.reconcile(skill, workspaceDir);
+            assertThat(outcome.action()).isEqualTo(SkillContentReconciler.Action.CONFLICT_PRESERVED);
+            assertThat(outcome.content()).isEqualTo("database edit");
+            assertThat(skill.getSkillContent()).isEqualTo("database edit");
+            assertThat(fileContent()).isEqualTo("disk edit");
+            writeMarker("previous release");
+        }
+        verify(skillMapper, never()).update(isNull(), any(Wrapper.class));
+        assertThat(workspaceDir.resolve(SkillContentReconciler.CONFLICT_BACKUP)).doesNotExist();
+    }
+
+    @Test
+    void legacyWorkspaceDoesNotReplaceEditedDatabaseWithNewBundle() throws IOException {
+        writeFile(Files.readString(Path.of("src/main/resources/skills/news/SKILL.md")));
+        var skill = bundled("database edit");
+        reconciler.reconcile(skill, workspaceDir);
+        assertThat(fileContent()).isEqualTo("database edit");
+        assertThat(skill.getSkillContent()).isEqualTo("database edit");
     }
 
     // ==================== in sync ====================
