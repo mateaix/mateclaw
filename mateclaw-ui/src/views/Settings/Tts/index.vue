@@ -147,7 +147,30 @@
         <div class="settings-card">
           <div class="setting-item">
             <div class="setting-info">
+              <label for="tts-protocol" class="setting-label">{{ t('settings.fields.ttsOpenaiProtocol') }}</label>
               <div class="setting-hint">{{ t('settings.hints.openaiTtsInfo') }}</div>
+            </div>
+            <div class="setting-control">
+              <select id="tts-protocol" v-model="settings.ttsOpenaiProtocol" class="form-input">
+                <option value="auto">{{ t('settings.ttsProviderOptions.auto') }}</option>
+                <option value="realtime">Realtime API</option>
+                <option value="speech">Speech API</option>
+              </select>
+            </div>
+          </div>
+          <div class="setting-item">
+            <div class="setting-info">
+              <label for="tts-model" class="setting-label">{{ t('settings.fields.ttsOpenaiModel') }}</label>
+              <div class="setting-hint">{{ t('settings.hints.ttsOpenaiModel') }}</div>
+            </div>
+            <div class="setting-control">
+              <input id="tts-model" v-model.trim="settings.ttsOpenaiModel" class="form-input"
+                :placeholder="t('settings.ttsProviderOptions.auto')" list="tts-models" />
+              <datalist id="tts-models">
+                <option value="gpt-realtime-2.1-mini" />
+                <option value="tts-1" />
+                <option value="gpt-4o-mini-tts" />
+              </datalist>
             </div>
           </div>
         </div>
@@ -176,6 +199,8 @@ const settings = reactive({
   ttsProvider: 'auto',
   ttsFallbackEnabled: true,
   ttsAutoMode: 'off',
+  ttsOpenaiProtocol: 'auto',
+  ttsOpenaiModel: '',
   ttsDefaultVoice: '',
   ttsSpeed: 1.0,
 })
@@ -216,7 +241,7 @@ function onProviderChange() {
   voiceError.value = ''
   stopPreview()
 }
-watch(() => [settings.ttsDefaultVoice, settings.ttsSpeed, settings.ttsEnabled], stopPreview)
+watch(() => [settings.ttsDefaultVoice, settings.ttsSpeed, settings.ttsEnabled, settings.ttsOpenaiProtocol, settings.ttsOpenaiModel], stopPreview)
 onBeforeUnmount(stopPreview)
 
 async function previewVoice() {
@@ -229,6 +254,9 @@ async function previewVoice() {
   try {
     const blob = await http.post('/tts/preview', {
       provider: activeProvider.value, voice: settings.ttsDefaultVoice,
+      ...(activeProvider.value === 'openai' && {
+        protocol: settings.ttsOpenaiProtocol, model: settings.ttsOpenaiModel,
+      }),
       speed: settings.ttsSpeed, text: t('settings.ttsPreviewText'),
     }, { responseType: 'blob', timeout: 70000, signal: previewAbort.signal }) as unknown as Blob
     if (version !== previewVersion) return
@@ -269,6 +297,8 @@ async function loadSettings() {
   settings.ttsProvider = data.ttsProvider ?? 'auto'
   settings.ttsFallbackEnabled = data.ttsFallbackEnabled ?? true
   settings.ttsAutoMode = data.ttsAutoMode ?? 'off'
+  settings.ttsOpenaiProtocol = data.ttsOpenaiProtocol || 'auto'
+  settings.ttsOpenaiModel = data.ttsOpenaiModel ?? ''
   settings.ttsDefaultVoice = data.ttsDefaultVoice ?? ''
   settings.ttsSpeed = data.ttsSpeed ?? 1.0
 }
@@ -279,6 +309,8 @@ async function onSaveSettings() {
     ttsProvider: settings.ttsProvider,
     ttsFallbackEnabled: settings.ttsFallbackEnabled,
     ttsAutoMode: settings.ttsAutoMode,
+    ttsOpenaiProtocol: settings.ttsOpenaiProtocol,
+    ttsOpenaiModel: settings.ttsOpenaiModel,
     ttsDefaultVoice: settings.ttsDefaultVoice,
     ttsSpeed: settings.ttsSpeed,
   })

@@ -1321,6 +1321,8 @@ export default {
       // TTS 语音合成
       ttsEnabled: '启用语音合成',
       ttsProvider: '首选 TTS 提供商',
+      ttsOpenaiProtocol: '接口协议',
+      ttsOpenaiModel: '语音模型 ID',
       ttsFallbackEnabled: '提供商回退',
       ttsAutoMode: '自动朗读模式',
       ttsSpeed: '语速',
@@ -1394,7 +1396,8 @@ export default {
       ttsSpeed: '语音播放速度，1.0 为正常速度。',
       edgeTtsInfo: '微软 Edge 内置 TTS 服务，免费使用，支持中文、英文、日文等多语言。自动根据文本语言切换语音。',
       dashscopeTtsInfo: '复用模型管理中的 DashScope API Key。使用 CosyVoice 模型，支持多种中文语音。',
-      openaiTtsInfo: '复用模型管理中的 OpenAI API Key。支持 alloy、echo、nova 等多种语音风格。',
+      openaiTtsInfo: '复用 OpenAI 密钥和地址。自动模式下，官方地址默认使用 Realtime，第三方地址默认使用 Speech。',
+      ttsOpenaiModel: '留空按协议使用 gpt-realtime-2.1-mini 或 tts-1，也可输入自定义模型。OpenAI 官方 Speech 模型将于 2027-01-06 停用。Realtime 语速最高 1.5 倍。',
       // 图片生成
       imageEnabled: '开启后 Agent 可使用图片生成工具。需至少配置一个图片提供商的 API Key。',
       imageProvider: '选择首选图片生成提供商，auto 模式自动选择第一个可用的。',

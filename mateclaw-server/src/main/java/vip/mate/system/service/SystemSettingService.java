@@ -67,6 +67,8 @@ public class SystemSettingService {
     private static final String TTS_FALLBACK_ENABLED_KEY = "ttsFallbackEnabled";
     private static final String TTS_AUTO_MODE_KEY = "ttsAutoMode";
     private static final String TTS_DEFAULT_VOICE_KEY = "ttsDefaultVoice";
+    private static final String TTS_OPENAI_PROTOCOL = "ttsOpenaiProtocol";
+    private static final String TTS_OPENAI_MODEL = "ttsOpenaiModel";
     private static final String TTS_SPEED_KEY = "ttsSpeed";
 
     // STT 配置 keys
@@ -213,6 +215,8 @@ public class SystemSettingService {
         dto.setTtsProvider(getValue(TTS_PROVIDER_KEY, "auto"));
         dto.setTtsFallbackEnabled(Boolean.parseBoolean(getValue(TTS_FALLBACK_ENABLED_KEY, "true")));
         dto.setTtsAutoMode(getValue(TTS_AUTO_MODE_KEY, "off"));
+        dto.setTtsOpenaiProtocol(getValue(TTS_OPENAI_PROTOCOL, "auto"));
+        dto.setTtsOpenaiModel(getValue(TTS_OPENAI_MODEL, ""));
         dto.setTtsDefaultVoice(getValue(TTS_DEFAULT_VOICE_KEY, ""));
         String speedStr = getValue(TTS_SPEED_KEY, "1.0");
         try { dto.setTtsSpeed(Double.parseDouble(speedStr)); } catch (NumberFormatException e) { dto.setTtsSpeed(1.0); }
@@ -447,6 +451,12 @@ public class SystemSettingService {
         }
         if (dto.getTtsDefaultVoice() != null) {
             saveValue(TTS_DEFAULT_VOICE_KEY, dto.getTtsDefaultVoice(), "TTS 默认语音");
+        }
+        if (dto.getTtsOpenaiProtocol() != null) {
+            saveValue(TTS_OPENAI_PROTOCOL, dto.getTtsOpenaiProtocol(), "OpenAI TTS protocol");
+        }
+        if (dto.getTtsOpenaiModel() != null) {
+            saveValue(TTS_OPENAI_MODEL, dto.getTtsOpenaiModel().strip(), "OpenAI TTS model");
         }
         if (dto.getTtsSpeed() != null) {
             saveValue(TTS_SPEED_KEY, String.valueOf(dto.getTtsSpeed()), "TTS 默认语速");

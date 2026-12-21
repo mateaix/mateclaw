@@ -100,7 +100,7 @@ Google 的图像生成走 **Nano Banana Pro**（`gemini-3-pro-image-preview`）�
 ### 语音合成（TTS）—— 三个供应商
 
 - **DashScope CosyVoice**——中英文，韵律自然
-- **OpenAI TTS**——alloy、echo、fable、onyx、nova、shimmer 六种音色
+- **OpenAI TTS** — 在语音合成设置中选择协议并填写模型 ID。自动模式下，官方地址默认使用 Realtime 和 `gpt-realtime-2.1-mini`，兼容服务默认使用 Speech 和 `tts-1`。第三方模型可自定义 ID 和协议，代理地址可包含 `/v1`。OpenAI 官方 Speech 模型将于 2027 年 1 月 6 日停用。Realtime 输出 WAV，最高语速为 1.5 倍。建议先用 alloy 试听，生成式朗读可能偏离原文。
 - **Edge TTS**——免费，无需 API Key，音色丰富
 
 任何 Assistant 消息上都有一个喇叭图标，点一下就朗读出来。用哪个声音取决于你在设置里激活的 TTS 供应商。

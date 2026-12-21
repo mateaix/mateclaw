@@ -92,3 +92,26 @@ it('shows upstream preview errors returned as JSON blobs', async () => {
   await flush()
   expect(host.querySelector('[role="alert"]')?.textContent).toBe('Invalid key')
 })
+
+it('previews unsaved OpenAI settings and saves the custom model', async () => {
+  vi.mocked(settingsApi.get).mockResolvedValue({ data: { ...saved, ttsProvider: 'openai',
+    ttsOpenaiProtocol: 'speech', ttsOpenaiModel: 'local-model', ttsDefaultVoice: '' } } as any)
+  vi.mocked(http.get).mockResolvedValue([{ provider: 'openai', voice: 'alloy', available: true }] as any)
+  vi.mocked(http.post).mockResolvedValue(new Blob() as any)
+  await mount()
+  const model = host.querySelector<HTMLInputElement>('#tts-model')!
+  expect(model.value).toBe('local-model')
+  model.value = 'new-model'
+  model.dispatchEvent(new Event('input'))
+  await flush()
+  preview().click()
+  await flush()
+  expect(http.post).toHaveBeenCalledWith('/tts/preview', expect.objectContaining({
+    model: 'new-model', protocol: 'speech',
+  }), expect.anything())
+  ;(host.querySelector('.save-bar .btn-primary') as HTMLButtonElement).click()
+  await flush()
+  expect(settingsApi.update).toHaveBeenCalledWith(expect.objectContaining({
+    ttsOpenaiModel: 'new-model', ttsOpenaiProtocol: 'speech',
+  }))
+})

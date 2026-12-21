@@ -4,7 +4,11 @@ import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.MediaType;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 import java.util.Map;
@@ -46,7 +50,8 @@ public class TtsController {
 
     @PostMapping("/preview")
     public ResponseEntity<?> preview(@RequestBody PreviewRequest req) {
-        TtsResult result = ttsService.preview(req.getProvider(), req.getVoice(), req.getSpeed(), req.getText());
+        TtsResult result = ttsService.preview(req.getProvider(), req.getVoice(), req.getSpeed(), req.getText(),
+                req.getProtocol(), req.getModel());
         if (!result.isSuccess()) {
             return ResponseEntity.badRequest().body(Map.of("msg", result.getErrorMessage()));
         }
@@ -57,6 +62,8 @@ public class TtsController {
     @Data
     public static class PreviewRequest {
         private String provider;
+        private String protocol;
+        private String model;
         private String voice;
         private Double speed;
         private String text;

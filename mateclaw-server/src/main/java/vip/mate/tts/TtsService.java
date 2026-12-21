@@ -3,6 +3,7 @@ package vip.mate.tts;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.BeanUtils;
 import vip.mate.channel.web.ChatStreamTracker;
 import vip.mate.system.model.SystemSettingsDTO;
 import vip.mate.system.service.SystemSettingService;
@@ -11,7 +12,12 @@ import vip.mate.workspace.core.service.ChatUploadLocationResolver;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.LinkedHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -151,6 +157,11 @@ public class TtsService {
 
     /** Preview unsaved settings without fallback or persisting a chat attachment. */
     public TtsResult preview(String providerId, String voice, Double speed, String text) {
+        return preview(providerId, voice, speed, text, null, null);
+    }
+
+    public TtsResult preview(String providerId, String voice, Double speed, String text,
+                             String protocol, String model) {
         SystemSettingsDTO config = systemSettingService.getAllSettings();
         TtsProvider provider = providerRegistry.getById(providerId == null ? "" : providerId);
         if (provider == null || !provider.isAvailable(config)) {
@@ -167,7 +178,11 @@ public class TtsService {
         }
         // Empty selection previews the provider default, not the previously saved voice.
         SystemSettingsDTO previewConfig = new SystemSettingsDTO();
-        org.springframework.beans.BeanUtils.copyProperties(config, previewConfig);
+        BeanUtils.copyProperties(config, previewConfig);
+        if ("openai".equals(providerId)) {
+            if (protocol != null) previewConfig.setTtsOpenaiProtocol(protocol);
+            if (model != null) previewConfig.setTtsOpenaiModel(model);
+        }
         previewConfig.setTtsDefaultVoice("");
         return provider.synthesize(TtsRequest.builder().text(text).voice(voice)
                 .speed(speed == null ? 1.0 : speed).format("mp3").build(), previewConfig);

@@ -130,6 +130,8 @@ public class SystemSettingsDTO {
     private String ttsAutoMode;
     /** 默认语音 */
     private String ttsDefaultVoice;
+    private String ttsOpenaiProtocol;
+    private String ttsOpenaiModel;
     /** 默认语速 0.5-2.0 */
     private Double ttsSpeed;
 

@@ -1,9 +1,6 @@
 package vip.mate.tts.provider;
 
-import cn.hutool.http.HttpRequest;
-import cn.hutool.http.HttpResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -11,19 +8,12 @@ import vip.mate.llm.service.ModelProviderService;
 import vip.mate.system.model.SystemSettingsDTO;
 import vip.mate.tts.TtsProvider;
 import vip.mate.tts.TtsRequest;
-import vip.mate.tts.TtsResponseDiagnostics;
 import vip.mate.tts.TtsResult;
 
+import java.net.URI;
 import java.util.List;
+import java.util.Set;
 
-/**
- * OpenAI TTS Provider — 支持 tts-1 / tts-1-hd / gpt-4o-mini-tts
- * <p>
- * 同步模式，直接返回音频流。
- * 复用已有的 OpenAI LLM provider 的 API Key。
- *
- * @author MateClaw Team
- */
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -32,7 +22,9 @@ public class OpenAiTtsProvider implements TtsProvider {
     private final ModelProviderService modelProviderService;
     private final ObjectMapper objectMapper;
 
-    private static final String DEFAULT_MODEL = "tts-1";
+    static final String REALTIME_MODEL = "gpt-realtime-2.1-mini";
+    static final List<String> REALTIME_VOICES = List.of("alloy", "ash", "ballad", "coral", "echo",
+            "sage", "shimmer", "verse", "marin", "cedar");
     private static final String DEFAULT_VOICE = "alloy";
 
     @Override
@@ -66,7 +58,8 @@ public class OpenAiTtsProvider implements TtsProvider {
 
     @Override
     public List<String> availableVoices() {
-        return List.of("alloy", "ash", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer");
+        return List.of("alloy", "ash", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer",
+                "ballad", "verse", "marin", "cedar");
     }
 
     @Override
@@ -76,66 +69,56 @@ public class OpenAiTtsProvider implements TtsProvider {
 
     @Override
     public TtsResult synthesize(TtsRequest request, SystemSettingsDTO config) {
-        String apiKey = getApiKey();
-        String baseUrl = getBaseUrl();
-        if (apiKey == null) {
-            return TtsResult.failure("OpenAI API Key 未配置");
-        }
-
         try {
-            String model = request.getModel() != null && !request.getModel().isBlank()
-                    ? request.getModel() : DEFAULT_MODEL;
-            String voice = request.getVoice() != null && !request.getVoice().isBlank()
-                    ? request.getVoice() : (availableVoices().contains(config.getTtsDefaultVoice() == null
-                    ? "" : config.getTtsDefaultVoice()) ? config.getTtsDefaultVoice() : DEFAULT_VOICE);
-
-            ObjectNode body = objectMapper.createObjectNode();
-            body.put("model", model);
-            body.put("input", request.getText());
-            body.put("voice", voice);
-            body.put("response_format", "mp3");
-            if (request.getSpeed() != null && request.getSpeed() != 1.0) {
-                body.put("speed", request.getSpeed());
+            var provider = modelProviderService.getProviderConfig("openai");
+            String key = provider.getApiKey();
+            if (key == null || key.isBlank()) return TtsResult.failure("OpenAI API Key 未配置");
+            String model = value(request.getModel(), config.getTtsOpenaiModel());
+            Route route = route(provider.getBaseUrl(), config.getTtsOpenaiProtocol(), model);
+            String saved = value(config.getTtsDefaultVoice(), DEFAULT_VOICE);
+            String voice = value(request.getVoice(), availableVoices().contains(saved) ? saved : DEFAULT_VOICE);
+            if (route.realtime()) {
+                if (!REALTIME_VOICES.contains(voice) && route.official()) {
+                    if (request.getVoice() != null && !request.getVoice().isBlank()) {
+                        return TtsResult.failure("Unsupported Realtime voice: " + voice);
+                    }
+                    voice = DEFAULT_VOICE;
+                }
+                return new OpenAiRealtimeTtsTransport(objectMapper).synthesize(route, key, voice, request);
             }
-
-            String url = (baseUrl != null ? baseUrl : "https://api.openai.com") + "/v1/audio/speech";
-
-            HttpResponse response = HttpRequest.post(url)
-                    .header("Authorization", "Bearer " + apiKey)
-                    .header("Content-Type", "application/json")
-                    .body(body.toString())
-                    .timeout(60_000)
-                    .execute();
-
-            if (response.getStatus() == 200) {
-                byte[] audioData = response.bodyBytes();
-                log.info("[OpenAI TTS] Synthesized {} bytes (model={}, voice={})", audioData.length, model, voice);
-                return TtsResult.success(audioData, "audio/mpeg", "mp3");
-            } else {
-                String errBody = response.body();
-                log.warn("[OpenAI TTS] Failed: HTTP {} - {}", response.getStatus(), errBody);
-                return TtsResult.failure(TtsResponseDiagnostics.failureMessage(
-                        "OpenAI TTS", url, response.getStatus(), errBody));
-            }
+            return new OpenAiSpeechTransport(objectMapper).synthesize(route.base() + "/audio/speech",
+                    key, route.model(), voice, request);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return TtsResult.failure("OpenAI TTS interrupted");
         } catch (Exception e) {
-            log.error("[OpenAI TTS] Error: {}", e.getMessage(), e);
-            return TtsResult.failure("OpenAI TTS 异常: " + e.getMessage());
+            log.warn("OpenAI TTS failed: {}", e.getClass().getSimpleName());
+            return TtsResult.failure("OpenAI TTS: " + e.getMessage());
         }
     }
 
-    private String getApiKey() {
-        try {
-            return modelProviderService.getProviderConfig("openai").getApiKey();
-        } catch (Exception e) {
-            return null;
-        }
+    private static String value(String text, String fallback) {
+        return text == null || text.isBlank() ? fallback : text.strip();
     }
 
-    private String getBaseUrl() {
-        try {
-            return modelProviderService.getProviderConfig("openai").getBaseUrl();
-        } catch (Exception e) {
-            return null;
+    record Route(String base, String model, boolean realtime, boolean official) {}
+
+    static Route route(String baseUrl, String protocol, String model) {
+        String base = value(baseUrl, "https://api.openai.com").replaceFirst("/+$", "");
+        URI uri = URI.create(base);
+        if (uri.getHost() == null || !Set.of("https", "http").contains(uri.getScheme())
+                || uri.getQuery() != null || uri.getFragment() != null || uri.getUserInfo() != null) {
+            throw new IllegalArgumentException("Invalid OpenAI TTS base URL");
         }
+        boolean official = "api.openai.com".equalsIgnoreCase(uri.getHost());
+        if (!base.matches(".*/v[0-9]+(?:beta[0-9]*)?")) base += "/v1";
+        String selected = value(model, "");
+        boolean realtime = switch (value(protocol, "auto")) {
+            case "realtime" -> true;
+            case "speech" -> false;
+            case "auto" -> selected.isEmpty() ? official : selected.startsWith("gpt-realtime");
+            default -> throw new IllegalArgumentException("Unknown OpenAI TTS protocol");
+        };
+        return new Route(base, value(selected, realtime ? REALTIME_MODEL : "tts-1"), realtime, official);
     }
 }

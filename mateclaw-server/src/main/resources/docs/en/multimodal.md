@@ -100,7 +100,7 @@ Text-to-3D and image-to-3D both work; output is a `.glb` rendered inline by `<mo
 ### Text-to-speech (TTS) — three providers
 
 - **DashScope CosyVoice** — Chinese + English, natural prosody
-- **OpenAI TTS** — alloy, echo, fable, onyx, nova, shimmer
+- **OpenAI TTS** — Choose a protocol and model ID in speech settings. Auto defaults to Realtime with `gpt-realtime-2.1-mini` for OpenAI and Speech with `tts-1` for compatible services. You can override both settings and keep a proxy prefix ending in `/v1`. OpenAI retires its Speech models on January 6, 2027. Realtime produces WAV at up to 1.5× speed. Preview with alloy first. Generative speech may deviate from the original text.
 - **Edge TTS** — free, no API key required; wide voice selection
 
 Click the speaker icon on any assistant message to read it aloud. The voice is whichever TTS provider is active in Settings.
