@@ -6,6 +6,7 @@ import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.observation.ObservationView;
 import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
 import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanBuilder;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
@@ -19,6 +20,7 @@ import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Hooks;
 import vip.mate.observability.LangfuseSettings.Content;
+import vip.mate.tool.builtin.DelegationContext;
 
 import java.time.Duration;
 import java.util.concurrent.CancellationException;
@@ -58,14 +60,22 @@ final class LangfuseObservationHandler implements ObservationHandler<Observation
 
     static final class Activity extends Observation.Context {
         final Policy policy;
+        final Policy rootPolicy;
         final Activity parent;
+        final DetachedTrace detached;
         final String type;
         final String name;
         Span span = Span.getInvalid();
 
         Activity(Policy policy, Activity parent, String type, String name) {
+            this(policy, parent, type, name, null);
+        }
+
+        Activity(Policy policy, Activity parent, String type, String name, DetachedTrace detached) {
             this.policy = policy;
+            this.rootPolicy = parent == null ? policy : parent.rootPolicy;
             this.parent = parent;
+            this.detached = detached;
             this.type = type;
             this.name = name;
         }
@@ -104,22 +114,48 @@ final class LangfuseObservationHandler implements ObservationHandler<Observation
     public void onStart(Observation.Context context) {
         if (!(context instanceof Activity activity) || activity.policy == null) return;
         var policy = activity.policy;
+        var root = activity.rootPolicy;
         var builder = provider.get("mateclaw.langfuse").spanBuilder(activity.name)
                 .setAttribute(WorkspaceSpanExporter.WORKSPACE, policy.workspace())
                 .setAttribute(WorkspaceSpanExporter.AGENT, policy.agent())
                 .setAttribute(WorkspaceSpanExporter.REVISION, policy.revision())
-                .setAttribute("langfuse.trace.name", policy.title())
+                .setAttribute("langfuse.trace.name", root.title())
                 .setAttribute("langfuse.trace.metadata.workspaceId", Long.toString(policy.workspace()))
-                .setAttribute("langfuse.trace.metadata.agentId", Long.toString(policy.agent()))
+                .setAttribute("langfuse.trace.metadata.agentId", Long.toString(root.agent()))
                 .setAttribute("langfuse.observation.type", activity.type);
         if (activity.parent == null) {
             builder.setNoParent();
+            if (activity.detached != null) builder.addLink(activity.detached.source());
         } else {
             if (!activity.parent.span.isRecording()) return;
             builder.setParent(Context.root().with(activity.parent.span));
         }
-        if (policy.session() != null) builder.setAttribute("session.id", policy.session());
+        if (root.session() != null) builder.setAttribute("session.id", root.session());
+        if ("agent".equals(activity.type) && (activity.parent != null || activity.detached != null)) {
+            describeDelegation(builder, activity);
+        }
         activity.span = builder.startSpan();
+    }
+
+    private static void describeDelegation(SpanBuilder builder, Activity activity) {
+        var delegation = DelegationContext.current();
+        var link = activity.detached;
+        String prefix = "langfuse.observation.metadata.";
+        boolean parallel = activity.parent != null && "tool".equals(activity.parent.type)
+                && "delegateParallel".equals(activity.parent.name);
+        String mode = link != null ? "async" : parallel ? "parallel" : "sync";
+        builder.setAttribute(prefix + "delegationMode", mode)
+                .setAttribute(prefix + "depth", delegation.depth())
+                .setAttribute(prefix + "parentAgentId", link == null ? activity.parent.policy.agent() : link.agent())
+                .setAttribute(prefix + "rootAgentId", link == null ? activity.rootPolicy.agent() : link.rootAgent());
+        if (delegation.currentSubagentId() != null) {
+            builder.setAttribute(prefix + "subagentId", delegation.currentSubagentId());
+        }
+        if (activity.policy.session() != null) builder.setAttribute(prefix + "childSessionId", activity.policy.session());
+        if (link != null) {
+            builder.setAttribute(prefix + "parentTraceId", link.source().getTraceId())
+                    .setAttribute(prefix + "parentSpanId", link.source().getSpanId());
+        }
     }
 
     @Override

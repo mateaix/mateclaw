@@ -15,17 +15,20 @@ import reactor.core.publisher.SignalType;
 import vip.mate.agent.AgentService.StreamDelta;
 import vip.mate.agent.ContentKind;
 import vip.mate.agent.context.ChatOriginHolder;
+import vip.mate.agent.delegation.SubagentRunContext;
 import vip.mate.agent.graph.NodeStreamingChatHelper.StreamResult;
 import vip.mate.agent.repository.AgentMapper;
 import vip.mate.llm.chatmodel.AssistantMessageParts;
 import vip.mate.llm.chatmodel.ChatModelDefaults;
 import vip.mate.observability.LangfuseObservationHandler.Activity;
 import vip.mate.observability.LangfuseObservationHandler.Policy;
+import vip.mate.tool.builtin.DelegationContext;
 import vip.mate.tool.mcp.runtime.McpToolNameResolver;
 import vip.mate.workspace.conversation.model.ConversationEntity;
 import vip.mate.workspace.conversation.repository.ConversationMapper;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -39,9 +42,10 @@ public class AgentObservationService {
     private final AgentMapper agents;
     private final ConversationMapper conversations;
 
-    private Policy resolve(Long agentId, String conversationId) {
+    private Policy resolve(Long agentId, String conversationId, SubagentRunContext delegation) {
         try {
             if (agentId == null) return null;
+            if (delegation.isDelegated() && (conversationId == null || conversationId.isBlank())) return null;
             var origin = ChatOriginHolder.get();
             var agent = agents.selectById(agentId);
             if (agent == null || agent.getWorkspaceId() == null || Integer.valueOf(1).equals(agent.getDeleted())) return null;
@@ -54,6 +58,8 @@ public class AgentObservationService {
             if (conversationId != null && !conversationId.isBlank()) {
                 var row = conversations.selectOne(Wrappers.<ConversationEntity>lambdaQuery()
                         .eq(ConversationEntity::getConversationId, conversationId));
+                if (delegation.isDelegated() && (row == null || !agentId.equals(row.getAgentId())
+                        || !Objects.equals(delegation.parentConversationId(), row.getParentConversationId()))) return null;
                 if (row != null) {
                     if (!agent.getWorkspaceId().equals(row.getWorkspaceId()) || Integer.valueOf(1).equals(row.getDeleted())
                             || row.getAgentId() != null && !row.getAgentId().equals(agentId)) return null;
@@ -76,9 +82,24 @@ public class AgentObservationService {
     }
 
     private Activity turn(Long agentId, String conversationId) {
-        var policy = resolve(agentId, conversationId);
+        var delegation = DelegationContext.current();
+        var policy = resolve(agentId, conversationId, delegation);
         String name = policy == null || policy.agentName().isBlank() ? "agent.chat" : policy.agentName();
-        return new Activity(policy, null, "agent", name);
+        if (policy == null || !delegation.isDelegated()) return new Activity(policy, null, "agent", name);
+
+        var detached = DetachedTrace.current(delegation.currentSubagentId());
+        String parentSession = delegation.parentConversationId() == null ? null
+                : TraceContent.session(policy.workspace(), delegation.parentConversationId());
+        if (detached != null) {
+            return new Activity(detached.matches(policy, parentSession) ? policy : null, null, "agent", name, detached);
+        }
+        // A selected child of an unselected parent starts its own trace. Never skip a denied boundary.
+        var parent = LangfuseObservationHandler.nearest(registry.getCurrentObservation());
+        if (parent == null || parent.policy == null) return new Activity(policy, null, "agent", name);
+        boolean attach = parent.span.isRecording() && parent.policy.workspace() == policy.workspace()
+                && parent.policy.revision().equals(policy.revision())
+                && Objects.equals(parent.policy.session(), parentSession);
+        return new Activity(attach ? policy : null, parent, "agent", name);
     }
 
     public String sync(Long agentId, String conversationId, String message, Supplier<String> call) {
