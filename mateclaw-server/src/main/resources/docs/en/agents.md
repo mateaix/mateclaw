@@ -216,6 +216,14 @@ This default deny list is tunable via `mateclaw.delegation.child-denied-tools`.
 
 Delegation pairs with the [Goals](./goals) system — the parent sets goals, breaks the work down, and delegates sub-tasks; children focus on execution.
 
+### Inspecting delegations in Langfuse
+
+Select both agents in the workspace tracing settings to see synchronous delegations, parallel delegations, and follow-ups in the parent trace. Expand the delegation tool to inspect each subagent's model and tool calls. The trace keeps the root session ID and title. The subagent's metadata includes the delegation depth and a hashed child session ID.
+
+A background task started by `delegateAsync` can outlive the parent turn, so it gets a separate trace. Use `parentTraceId` and `parentSpanId` in the subagent's metadata to locate the originating call.
+
+Selecting only the parent shows the delegation call without the child's spans. Selecting only the child produces a separate trace for that child. The workspace's content capture settings still apply.
+
 ### UI — nested subagent timeline + always-on plan panel
 
 The ChatConsole draws the whole delegation tree, not a flat log:

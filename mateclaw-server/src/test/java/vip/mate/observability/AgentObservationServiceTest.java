@@ -30,12 +30,24 @@ import org.springframework.ai.tool.definition.ToolDefinition;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Hooks;
 import reactor.core.scheduler.Schedulers;
+import vip.mate.agent.AgentService;
+import vip.mate.agent.AgentService.ChatResult;
+import vip.mate.agent.delegation.DelegatedUsageAccumulator;
+import vip.mate.agent.delegation.SubagentRegistry;
 import vip.mate.agent.graph.NodeStreamingChatHelper.StreamResult;
 import vip.mate.agent.model.AgentEntity;
 import vip.mate.agent.repository.AgentMapper;
 import vip.mate.agent.runtime.agentscope.NativePolicyDriver;
+import vip.mate.audit.service.AuditEventService;
+import vip.mate.channel.web.ChatStreamTracker;
 import vip.mate.observability.LangfuseSettings.Content;
 import vip.mate.observability.LangfuseSettings.Scope;
+import vip.mate.task.AsyncTaskService;
+import vip.mate.task.model.AsyncTaskEntity;
+import vip.mate.tool.builtin.DelegateAgentTool;
+import vip.mate.tool.builtin.DelegationContext;
+import vip.mate.tool.builtin.ToolExecutionContext;
+import vip.mate.workspace.conversation.ConversationService;
 import vip.mate.workspace.conversation.model.ConversationEntity;
 import vip.mate.workspace.conversation.repository.ConversationMapper;
 
@@ -43,19 +55,24 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static vip.mate.agent.graph.state.MateClawStateKeys.FINAL_ANSWER_NODE;
 
 class AgentObservationServiceTest implements SpanExporter {
     private final List<SpanData> spans = new CopyOnWriteArrayList<>();
+    private final CompletableFuture<Void> rootExported = new CompletableFuture<>();
     private final ObservationRegistry registry = ObservationRegistry.create();
     private final ObservationThreadLocalAccessor accessor = ObservationThreadLocalAccessor.getInstance();
     private final ObservationRegistry previous = accessor.getObservationRegistry();
@@ -93,6 +110,220 @@ class AgentObservationServiceTest implements SpanExporter {
         sdk.close();
     }
 
+    private DelegateAgentTool delegationTool(AsyncTaskService tasks) {
+        var service = mock(AgentService.class);
+        var child = agents.selectById(3L);
+        child.setName("research");
+        agents.selectById(1L).setName("planner");
+        when(agents.selectOne(any())).thenReturn(child);
+        var root = new ConversationEntity();
+        root.setTitle("user question");
+        root.setWorkspaceId(1L);
+        root.setAgentId(1L);
+        var row = new ConversationEntity();
+        row.setWorkspaceId(1L);
+        row.setAgentId(3L);
+        row.setTitle("child task");
+        row.setParentConversationId("parent");
+        when(conversations.selectOne(any())).thenReturn(root, row);
+        when(settings.current(1)).thenReturn(new LangfuseSettings(1, "revision", true, "", "", "", false,
+                Scope.ALL, Set.of(), new Content(true, true, false, false, true, false)));
+        when(service.chatWithUsage(anyLong(), any(), any(), any())).thenAnswer(invocation -> {
+            String task = invocation.getArgument(1);
+            String result = tracing.stream(3L, invocation.getArgument(2), task,
+                    () -> Flux.defer(() -> Flux.just(tracing.tool("lookup", "", () -> task, () -> false))))
+                    .blockLast();
+            return new ChatResult(result, 1, 1, null, null);
+        });
+        return new DelegateAgentTool(service, agents, mock(ChatStreamTracker.class), mock(ConversationService.class),
+                new ObjectMapper(), new SubagentRegistry(), mock(AuditEventService.class), tasks,
+                new DelegatedUsageAccumulator());
+    }
+
+    private SpanData span(String name) {
+        return spans.stream().filter(s -> s.getName().equals(name)).findFirst().orElseThrow();
+    }
+
+    @Test
+    void parallelWorkersKeepTheRootSessionAndIndependentChildSpans() {
+        var tool = delegationTool(null);
+        String tasks = """
+                [{"agentName":"research","task":"first"},{"agentName":"research","task":"second"}]
+                """;
+        try (var scope = ToolExecutionContext.openScope("parent", "user", null)) {
+            tracing.sync(1L, "parent", "question", () -> {
+                tracing.tool("delegateParallel", tasks, () -> tool.delegateParallel(tasks, null), () -> false);
+                return "answer";
+            });
+        }
+        var root = span("planner");
+        var batch = span("delegateParallel");
+        assertThat(batch.getParentSpanId()).isEqualTo(root.getSpanId());
+        assertThat(batch.getAttributes().get(AttributeKey.stringKey("langfuse.observation.output"))).isNull();
+        assertThat(spans).hasSize(6).allSatisfy(s -> {
+            assertThat(s.getTraceId()).isEqualTo(root.getTraceId());
+            assertThat(s.getAttributes().get(AttributeKey.stringKey("session.id"))).isEqualTo(TraceContent.session(1, "parent"));
+            assertThat(s.getAttributes().get(AttributeKey.stringKey("langfuse.trace.name"))).isEqualTo("user question");
+            assertThat(s.getAttributes().get(AttributeKey.stringKey("langfuse.trace.metadata.agentId"))).isEqualTo("1");
+        });
+        var children = spans.stream().filter(s -> s.getName().equals("research")).toList();
+        assertThat(children).hasSize(2).allSatisfy(child -> {
+            assertThat(child.getParentSpanId()).isEqualTo(batch.getSpanId());
+            var attrs = child.getAttributes();
+            assertThat(attrs.get(WorkspaceSpanExporter.AGENT)).isEqualTo(3L);
+            assertThat(attrs.get(AttributeKey.stringKey("langfuse.trace.output"))).isNull();
+            assertThat(attrs.get(AttributeKey.stringKey("langfuse.observation.metadata.delegationMode"))).isEqualTo("parallel");
+            assertThat(spans).filteredOn(s -> s.getParentSpanId().equals(child.getSpanId())).singleElement().satisfies(lookup -> {
+                assertThat(lookup.getName()).isEqualTo("lookup");
+                assertThat(lookup.getAttributes().get(WorkspaceSpanExporter.AGENT)).isEqualTo(3L);
+                assertThat(lookup.getAttributes().get(AttributeKey.stringKey("langfuse.observation.output")))
+                        .isEqualTo(attrs.get(AttributeKey.stringKey("langfuse.observation.output")));
+            });
+        });
+        assertThat(children).extracting(s -> s.getAttributes().get(AttributeKey.stringKey("langfuse.observation.output")))
+                .containsExactlyInAnyOrder("first", "second");
+        assertThat(children).extracting(s -> s.getAttributes().get(AttributeKey.stringKey("langfuse.observation.metadata.childSessionId")))
+                .doesNotContainNull().doesNotHaveDuplicates();
+        assertThat(registry.getCurrentObservation()).isNull();
+    }
+
+    @Test
+    void detachedWorkLinksToTheFinishedToolWithoutReopeningItsTrace() throws Exception {
+        var tasks = mock(AsyncTaskService.class);
+        var tool = delegationTool(tasks);
+        var work = new AtomicReference<Callable<String>>();
+        when(tasks.submitOneShot(any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
+            work.set(invocation.getArgument(5));
+            var task = new AsyncTaskEntity();
+            task.setTaskId("task");
+            return task;
+        });
+        try (var scope = ToolExecutionContext.openScope("parent", "user", null)) {
+            tracing.sync(1L, "parent", "question", () -> tracing.tool("delegateAsync", "",
+                    () -> tool.delegateAsync("research", "background", null, null, null), () -> false));
+        }
+        assertThat(spans).hasSize(2);
+        var source = span("delegateAsync");
+        work.get().call();
+        var child = span("research");
+        assertThat(child.getTraceId()).isNotEqualTo(source.getTraceId());
+        assertThat(child.getParentSpanContext().isValid()).isFalse();
+        assertThat(child.getLinks()).singleElement().satisfies(link ->
+                assertThat(link.getSpanContext()).isEqualTo(source.getSpanContext()));
+        assertThat(child.getAttributes().get(AttributeKey.stringKey("langfuse.observation.metadata.parentTraceId")))
+                .isEqualTo(source.getTraceId());
+        assertThat(child.getAttributes().get(AttributeKey.stringKey("langfuse.trace.name"))).isEqualTo("child task");
+        assertThat(span("lookup").getParentSpanId()).isEqualTo(child.getSpanId());
+        assertThat(registry.getCurrentObservation()).isNull();
+    }
+
+    @Test
+    void syncDelegationRequiresMatchingSelectionWorkspaceAndRevision() {
+        delegationTool(null);
+        tracing.sync(1L, "parent", "question", () -> tracing.tool("delegateToAgent", "", () -> {
+            DelegationContext.enter("parent", Set.of(), "parent", "sa-1", 1);
+            try {
+                tracing.sync(3L, "child", "allowed", () -> "ok");
+                when(settings.current(1)).thenReturn(enabled(Content.NONE));
+                tracing.sync(3L, "child", "hidden", () -> tracing.tool("hidden", "", () -> "ok", () -> false));
+                when(settings.current(1)).thenReturn(new LangfuseSettings(1, "new", true, "", "", "", false,
+                        Scope.ALL, Set.of(), Content.NONE));
+                tracing.sync(3L, "child", "changed", () -> "ok");
+                when(settings.current(2)).thenReturn(new LangfuseSettings(2, "revision", true, "", "", "", false,
+                        Scope.ALL, Set.of(), Content.NONE));
+                var foreign = new ConversationEntity();
+                foreign.setWorkspaceId(2L);
+                foreign.setAgentId(2L);
+                foreign.setParentConversationId("parent");
+                when(conversations.selectOne(any())).thenReturn(foreign);
+                return tracing.sync(2L, "foreign", "hidden", () -> "ok");
+            } finally {
+                DelegationContext.exit();
+            }
+        }, () -> false));
+        assertThat(spans).extracting(SpanData::getName).containsExactly("research", "delegateToAgent", "planner");
+        assertThat(span("research").getParentSpanId()).isEqualTo(span("delegateToAgent").getSpanId());
+        assertThat(registry.getCurrentObservation()).isNull();
+    }
+
+    @Test
+    void selectedChildOfUnselectedAgentHasNoParentIdentifiers() {
+        var tool = delegationTool(null);
+        when(settings.current(1)).thenReturn(new LangfuseSettings(1, "revision", true, "", "", "", false,
+                Scope.SELECTED, Set.of(3L), Content.NONE));
+        var child = new ConversationEntity();
+        child.setWorkspaceId(1L);
+        child.setAgentId(3L);
+        child.setParentConversationId("parent");
+        when(conversations.selectOne(any())).thenReturn(child);
+        try (var scope = ToolExecutionContext.openScope("parent", "user", null)) {
+            tracing.sync(1L, "parent", "private", () -> tracing.tool("delegateToAgent", "",
+                    () -> tool.delegateToAgent("research", "task", false, null), () -> false));
+        }
+        assertThat(spans).extracting(SpanData::getName).containsExactly("lookup", "research");
+        var root = span("research");
+        assertThat(root.getParentSpanContext().isValid()).isFalse();
+        assertThat(root.getLinks()).isEmpty();
+        assertThat(root.getAttributes().toString()).doesNotContain("parentAgentId", "private", "planner");
+        assertThat(span("lookup").getParentSpanId()).isEqualTo(root.getSpanId());
+    }
+
+    @Test
+    void nestedDelegationUsesImmediateParentAndRestoresScopesAfterFailure() {
+        delegationTool(null);
+        tracing.sync(1L, "parent", "question", () -> {
+            DelegationContext.enter("parent", Set.of(), "parent", "sa-1", 1);
+            try {
+                return tracing.sync(3L, "child", "task", () -> {
+                    var next = new ConversationEntity();
+                    next.setAgentId(1L);
+                    next.setWorkspaceId(1L);
+                    next.setParentConversationId("child");
+                    when(conversations.selectOne(any())).thenReturn(next);
+                    DelegationContext.enter("child", Set.of(), "parent", "sa-2", 2);
+                    try {
+                        assertThatThrownBy(() -> tracing.sync(1L, "leaf", "task", () -> {
+                            throw new IllegalStateException("stop");
+                        })).isInstanceOf(IllegalStateException.class);
+                    } finally {
+                        DelegationContext.exit();
+                    }
+                    return tracing.tool("after", "", () -> "recovered", () -> false);
+                });
+            } finally {
+                DelegationContext.exit();
+            }
+        });
+        var leaf = spans.getFirst();
+        var child = span("research");
+        assertThat(leaf.getParentSpanId()).isEqualTo(child.getSpanId());
+        assertThat(leaf.getAttributes().get(AttributeKey.longKey("langfuse.observation.metadata.depth"))).isEqualTo(2L);
+        assertThat(leaf.getAttributes().get(AttributeKey.longKey("langfuse.observation.metadata.parentAgentId"))).isEqualTo(3L);
+        assertThat(leaf.getAttributes().get(AttributeKey.longKey("langfuse.observation.metadata.rootAgentId"))).isEqualTo(1L);
+        assertThat(span("after").getParentSpanId()).isEqualTo(child.getSpanId());
+        assertThat(registry.getCurrentObservation()).isNull();
+    }
+
+    @Test
+    void delayedChildCannotExportAfterProjectRotation() {
+        delegationTool(null);
+        var trace = new AtomicReference<DetachedTrace>();
+        tracing.sync(1L, "parent", "question", () -> {
+            trace.set(DetachedTrace.capture("sa-1"));
+            return "done";
+        });
+        when(settings.current(1)).thenReturn(new LangfuseSettings(1, "rotated", true, "", "", "", false,
+                Scope.ALL, Set.of(), Content.NONE));
+        DelegationContext.enter("parent", Set.of(), "parent", "sa-1", 1);
+        try (var scope = DetachedTrace.open(trace.get())) {
+            assertThat(tracing.sync(3L, "child", "task", () -> "done")).isEqualTo("done");
+        } finally {
+            DelegationContext.exit();
+        }
+        assertThat(DetachedTrace.current("sa-1")).isNull();
+        assertThat(spans).extracting(SpanData::getName).containsExactly("planner");
+    }
+
     @Test
     void rootUsesCurrentAgentNameIndependentlyOfConversationTitle() {
         var agent = agents.selectById(1L);
@@ -114,7 +345,7 @@ class AgentObservationServiceTest implements SpanExporter {
     }
 
     @Test
-    void carriesParentAcrossReactorAndVirtualThreadsWithoutCapturingText() {
+    void carriesParentAcrossReactorAndVirtualThreadsWithoutCapturingText() throws Exception {
         var model = mock(ChatModel.class);
         try (var pool = ContextExecutorService.wrap(Executors.newVirtualThreadPerTaskExecutor(),
                 ContextSnapshotFactory.builder().build())) {
@@ -127,6 +358,8 @@ class AgentObservationServiceTest implements SpanExporter {
                     })).blockLast();
             assertThat(result).isEqualTo("private answer");
         }
+        // blockLast can return before doFinally exports the root on the publisher thread.
+        rootExported.get(5, TimeUnit.SECONDS);
         assertThat(spans).extracting(SpanData::getName).containsExactlyInAnyOrder("agent.chat", "llm.reason", "sample");
         var root = spans.stream().filter(s -> s.getName().equals("agent.chat")).findFirst().orElseThrow();
         for (var span : spans) {
@@ -232,7 +465,7 @@ class AgentObservationServiceTest implements SpanExporter {
     }
 
     @Test
-    void nativeAgentScopeReasoningKeepsTheTurnAcrossSdkSchedulers() {
+    void nativeAgentScopeReasoningKeepsTheTurnAcrossSdkSchedulers() throws Exception {
         var model = mock(ChatModel.class);
         var policies = NativePolicyDriver.Policies.singleTask(state -> {
             tracing.generation(model, new Prompt("input"), "reason", 0,
@@ -242,6 +475,7 @@ class AgentObservationServiceTest implements SpanExporter {
                 state -> Map.of(), state -> Map.of(), state -> Map.of());
         var driver = new NativePolicyDriver(policies, List.of(), 3, state -> () -> {});
         tracing.stream(1L, null, "input", () -> driver.stream(Map.of())).blockLast();
+        rootExported.get(5, TimeUnit.SECONDS);
         assertThat(spans).extracting(SpanData::getName).containsExactly("llm.reason", "agent.chat");
         assertThat(spans.getFirst().getParentSpanId()).isEqualTo(spans.getLast().getSpanId());
     }
@@ -286,6 +520,7 @@ class AgentObservationServiceTest implements SpanExporter {
 
     @Override public CompletableResultCode export(Collection<SpanData> data) {
         spans.addAll(data);
+        if (data.stream().anyMatch(span -> !span.getParentSpanContext().isValid())) rootExported.complete(null);
         return CompletableResultCode.ofSuccess();
     }
     @Override public CompletableResultCode flush() { return CompletableResultCode.ofSuccess(); }

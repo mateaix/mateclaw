@@ -4,6 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.context.ContextExecutorService;
+import io.micrometer.context.ContextSnapshotFactory;
+import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ToolContext;
@@ -21,6 +24,7 @@ import vip.mate.agent.model.AgentEntity;
 import vip.mate.agent.repository.AgentMapper;
 import vip.mate.audit.service.AuditEventService;
 import vip.mate.channel.web.ChatStreamTracker;
+import vip.mate.observability.DetachedTrace;
 import vip.mate.task.AsyncTaskService;
 import vip.mate.task.model.AsyncTaskEntity;
 import vip.mate.tool.ConcurrencyUnsafe;
@@ -150,6 +154,8 @@ public class DelegateAgentTool {
     /** Executor for parallel delegation — one JDK 21 virtual thread per child agent. */
     private static final ExecutorService DELEGATION_EXECUTOR =
             Executors.newVirtualThreadPerTaskExecutor();
+    private static final ExecutorService PARALLEL_EXECUTOR = ContextExecutorService.wrap(DELEGATION_EXECUTOR,
+            ContextSnapshotFactory.builder().captureKeyPredicate(ObservationThreadLocalAccessor.KEY::equals).build());
 
     private final AgentService agentService;
     private final AgentMapper agentMapper;
@@ -582,7 +588,7 @@ public class DelegateAgentTool {
             CompletableFuture<ChildResult> future = CompletableFuture.supplyAsync(
                     () -> runSingleChild(p.index, p.agent, p.task, parentConversationId, p.childConvId,
                             parentOriginParallel, rootConvFinal, p.subagentId, childDepth, true),
-                    DELEGATION_EXECUTOR);
+                    PARALLEL_EXECUTOR);
 
             // Broadcast per-child completion as soon as each child finishes
             // — frontend can update that child's status without waiting for all children.
@@ -889,6 +895,7 @@ public class DelegateAgentTool {
         }
 
         AsyncTaskEntity entity;
+        var trace = DetachedTrace.capture(subagentId);
         try {
             entity = asyncTaskService.submitOneShot(
                     "agent_delegate",
@@ -904,7 +911,7 @@ public class DelegateAgentTool {
                             ChildResult childResult = runDetachedChildWithTimeout(
                                     target, task, parentConversationId, childConversationId,
                                     parentOrigin, rootConvAsync, subagentId, childDepth,
-                                    effectiveTimeoutSeconds);
+                                    effectiveTimeoutSeconds, trace);
                             return childResult.toToolResponse(target.getName());
                         } finally {
                             subagentRegistry.get(subagentId).ifPresent(rec -> {
@@ -1124,11 +1131,11 @@ public class DelegateAgentTool {
             AgentEntity target, String task, String parentConversationId,
             String childConversationId, ChatOrigin parentOrigin,
             String rootConversationId, String subagentId, int childDepth,
-            int timeoutSeconds) throws Exception {
+            int timeoutSeconds, DetachedTrace trace) throws Exception {
         CountDownLatch childFinished = new CountDownLatch(1);
         Future<ChildResult> future = DELEGATION_EXECUTOR.submit(
                 () -> {
-                    try {
+                    try (var scope = DetachedTrace.open(trace)) {
                         return runSingleChild(0, target, task, parentConversationId,
                                 childConversationId, parentOrigin, rootConversationId,
                                 subagentId, childDepth, false);
