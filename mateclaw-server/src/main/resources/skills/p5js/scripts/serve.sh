@@ -19,10 +19,12 @@ echo "URL:     http://localhost:$PORT"
 echo "Press Ctrl+C to stop"
 echo ""
 
-cd "$DIR" && python3 -m http.server "$PORT" 2>/dev/null || {
-  echo "Python3 not found. Trying Node.js..."
-  npx serve -l "$PORT" "$DIR" 2>/dev/null || {
-    echo "Error: Need python3 or npx (Node.js) for local server"
-    exit 1
-  }
-}
+cd "$DIR" || exit 1
+if command -v python3 >/dev/null; then
+  exec python3 -m http.server "$PORT" --bind 127.0.0.1
+elif command -v serve >/dev/null; then
+  exec serve -l "tcp://127.0.0.1:$PORT" .
+else
+  echo "Error: Need python3 or an installed serve CLI" >&2
+  exit 1
+fi

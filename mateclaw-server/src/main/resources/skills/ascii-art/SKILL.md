@@ -26,7 +26,8 @@ Render text as large ASCII art banners. 571 built-in fonts.
 ### Setup
 
 ```bash
-pip install pyfiglet --break-system-packages -q
+# Use an active project virtual environment.
+python3 -m pip install pyfiglet
 ```
 
 ### Usage

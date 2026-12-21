@@ -20,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -127,7 +128,7 @@ public class SkillFileSyncer {
         int materialized = 0;
         int alreadyCurrent = 0;
         for (SkillFileEntity row : dbFiles) {
-            switch (materializeOne(workspaceDir, row)) {
+            switch (materializeOne(workspaceDir, row, skill)) {
                 case WROTE -> materialized++;
                 case CURRENT -> alreadyCurrent++;
                 case SKIPPED -> {
@@ -170,12 +171,19 @@ public class SkillFileSyncer {
     /** Materialize only the uploaded row; folder uploads must not re-read the full bundle per file. */
     public boolean syncFile(SkillEntity skill, SkillFileEntity row) {
         Path workspace = workspaceManager.resolveConventionPath(skill.getName(), skill.getWorkspaceId());
-        return materializeOne(workspace, row) != MaterializeOutcome.SKIPPED;
+        return materializeOne(workspace, row, null) != MaterializeOutcome.SKIPPED;
+    }
+
+    private boolean matchesBundle(String name, String relative, byte[] bytes) throws IOException {
+        String resource = "/" + workspaceProperties.getBundledSkillsPath() + "/" + name + "/" + relative;
+        try (var stream = getClass().getResourceAsStream(resource)) {
+            return stream != null && Arrays.equals(stream.readAllBytes(), bytes);
+        }
     }
 
     private enum MaterializeOutcome { WROTE, CURRENT, SKIPPED }
 
-    private MaterializeOutcome materializeOne(Path workspaceDir, SkillFileEntity row) {
+    private MaterializeOutcome materializeOne(Path workspaceDir, SkillFileEntity row, SkillEntity startupSkill) {
         String relative = row.getFilePath();
         if (relative == null || relative.isBlank()) return MaterializeOutcome.SKIPPED;
         if (!SkillBundleFiles.isDbEligible(relative)) {
@@ -204,6 +212,12 @@ public class SkillFileSyncer {
                 byte[] onDisk = Files.readAllBytes(target);
                 if (SkillFileService.sha256Hex(onDisk).equals(row.getSha256())) {
                     return MaterializeOutcome.CURRENT;
+                }
+                if (startupSkill != null && BundledDependencyRepair.targeted(startupSkill.getName(), relative)
+                        && (!BundledDependencyRepair.canRepair(startupSkill)
+                        || (!BundledDependencyRepair.original(startupSkill.getName(), relative, onDisk)
+                            && !matchesBundle(startupSkill.getName(), relative, onDisk)))) {
+                    return MaterializeOutcome.SKIPPED;
                 }
             }
             Files.createDirectories(target.getParent());

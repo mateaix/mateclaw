@@ -15,6 +15,7 @@ import org.springframework.core.io.support.ResourcePatternResolver;
 import org.springframework.stereotype.Service;
 import vip.mate.skill.model.SkillEntity;
 import vip.mate.skill.repository.SkillMapper;
+import vip.mate.skill.workspace.BundledDependencyRepair;
 import vip.mate.skill.runtime.SkillFrontmatterParser;
 
 import java.io.IOException;
@@ -346,6 +347,9 @@ public class BuiltinSkillSeedService implements ApplicationRunner {
     private boolean mergeIntoExisting(SkillEntity existing,
                                        SkillFrontmatterParser.ParsedSkillMd parsed,
                                        String content) {
+        if (BundledDependencyRepair.preserveManifest(existing, content)
+                && BundledDependencyRepair.appliesToVersion(existing.getName(),
+                        stringFromFrontmatter(parsed, "version", null))) return false;
         boolean dirty = false;
 
         String desc = nullIfBlank(parsed.getDescription());

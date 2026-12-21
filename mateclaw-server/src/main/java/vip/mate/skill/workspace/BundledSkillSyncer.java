@@ -10,6 +10,7 @@ import org.springframework.core.io.support.ResourcePatternResolver;
 import org.springframework.stereotype.Component;
 import vip.mate.skill.model.SkillEntity;
 import vip.mate.skill.service.SkillFileService;
+import vip.mate.skill.service.SkillEvolutionPolicy;
 import vip.mate.skill.service.SkillService;
 import vip.mate.skill.workspace.bundle.ClasspathBundleSource;
 import vip.mate.skill.workspace.bundle.MaterializeOptions;
@@ -23,9 +24,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -65,7 +66,7 @@ import java.util.regex.Pattern;
 public class BundledSkillSyncer {
 
     @Autowired
-    private vip.mate.skill.service.SkillEvolutionPolicy evolutionPolicy;
+    private SkillEvolutionPolicy evolutionPolicy;
 
     private static final Pattern VERSION_PATTERN =
             Pattern.compile("^version:\\s*[\"']?([^\"'\\s]+)[\"']?", Pattern.MULTILINE);
@@ -126,6 +127,17 @@ public class BundledSkillSyncer {
         SkillBundleSource source = new ClasspathBundleSource(resolver,
                 bundledPath + "/" + skillName);
 
+        if (BundledDependencyRepair.affected(skillName)
+                && BundledDependencyRepair.appliesToVersion(skillName, readVersion(manifest))) {
+            SkillEntity existing = skillService.findByName(skillName);
+            if (existing != null && !BundledDependencyRepair.canRepair(existing)) return false;
+            if (existing != null && (!firstInstall || !skillFileService.listBySkillId(existing.getId()).isEmpty()
+                    || BundledDependencyRepair.preserveManifest(existing, manifestText(manifest)))) {
+                // Never archive a customized workspace for a security erratum.
+                repairMissingBundleRows(skillName, source, targetDir);
+                return false;
+            }
+        }
         if (!firstInstall) {
             String bundledVersion = readVersion(manifest);
             String workspaceVersion = readVersion(targetDir.resolve("SKILL.md"));
@@ -208,12 +220,15 @@ public class BundledSkillSyncer {
     }
     private void repairMissingBundleRowsUnchecked(SkillEntity skill, SkillBundleSource source, Path targetDir) {
         String skillName = skill.getName();
-        Set<String> storedPaths = skillFileService.listBySkillId(skill.getId()).stream()
-                .map(row -> row.getFilePath()).collect(Collectors.toSet());
+        var stored = skillFileService.listBySkillId(skill.getId()).stream()
+                .collect(Collectors.toMap(row -> row.getFilePath(), row -> row));
         try {
             for (SkillBundleSource.BundleAsset asset : source.assets()) {
                 String relative = asset.relativePath();
-                if (!SkillBundleFiles.isDbEligible(relative) || storedPaths.contains(relative)) continue;
+                boolean patch = BundledDependencyRepair.targeted(skillName, relative);
+                boolean repairSkill = BundledDependencyRepair.affected(skillName);
+                if (!patch && !(repairSkill && asset.isSkillMd())
+                        && (!SkillBundleFiles.isDbEligible(relative) || stored.containsKey(relative))) continue;
                 Path file = targetDir.resolve(relative).normalize();
                 if (!file.startsWith(targetDir.normalize())) continue;
                 boolean symbolic = false;
@@ -223,9 +238,39 @@ public class BundledSkillSyncer {
                         break;
                     }
                 }
-                if (symbolic || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue;
-                skillFileService.upsertBytes(skill.getId(), relative, Files.readAllBytes(file));
-                storedPaths.add(relative);
+                if (symbolic) continue;
+                boolean present = Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS);
+                if (!patch && !asset.isSkillMd()) {
+                    if (present) {
+                        skillFileService.upsertBytes(skill.getId(), relative, Files.readAllBytes(file));
+                    } else if (repairSkill) {
+                        try (InputStream stream = asset.open().get()) {
+                            skillFileService.upsertBytes(skill.getId(), relative, stream.readAllBytes());
+                        }
+                    }
+                    continue;
+                }
+                if (!BundledDependencyRepair.canRepair(skill)) continue;
+                byte[] bundled;
+                try (InputStream stream = asset.open().get()) {
+                    bundled = stream.readAllBytes();
+                }
+                byte[] local = present ? Files.readAllBytes(file) : null;
+                boolean pristine = present && BundledDependencyRepair.original(skillName, relative, local);
+                if (asset.isSkillMd()) {
+                    if (pristine) Files.write(file, bundled);
+                    if (!present && !Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+                        Files.createDirectories(targetDir);
+                        Files.writeString(file, skill.getSkillContent() == null
+                                ? new String(bundled, StandardCharsets.UTF_8) : skill.getSkillContent(),
+                                StandardOpenOption.CREATE_NEW);
+                    }
+                    continue;
+                }
+                var row = stored.get(relative);
+                if (row == null || BundledDependencyRepair.original(skillName, relative, row.contentBytes())) {
+                    skillFileService.upsertBytes(skill.getId(), relative, present && !pristine ? local : bundled);
+                }
             }
         } catch (IOException e) {
             log.warn("Failed to repair missing bundle rows for '{}': {}", skillName, e.getMessage());
@@ -258,8 +303,12 @@ public class BundledSkillSyncer {
     }
 
     private String readVersion(Resource resource) {
+        return parseVersion(manifestText(resource));
+    }
+
+    private String manifestText(Resource resource) {
         try (InputStream is = resource.getInputStream()) {
-            return parseVersion(new String(is.readAllBytes(), StandardCharsets.UTF_8));
+            return new String(is.readAllBytes(), StandardCharsets.UTF_8);
         } catch (IOException e) {
             return null;
         }

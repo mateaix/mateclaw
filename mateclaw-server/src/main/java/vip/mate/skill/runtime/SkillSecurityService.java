@@ -237,6 +237,16 @@ public class SkillSecurityService {
 
     // ==================== 路径逃逸规则 ====================
 
+    // Agents can act on installation hints even inside comments and Markdown examples.
+    private static final ScanRule UNSAFE_DEPENDENCY = rule("UNSAFE_DEPENDENCY", "SUPPLY_CHAIN",
+            SkillValidationResult.Severity.HIGH,
+            "(?i)\\b(?:(?:pip[0-9.]*|pipx|uv)\\s+(?:install|add|run)\\s+[^;`|#]*?"
+                    + "(?<![\\w.-])(?:krippendorffs[._-]+alpha|blogwatcher[._-]+cli)(?![\\w.-])"
+                    + "|(?:npx|npm\\s+(?:install|i|exec))\\s+(?:-\\S+\\s+)*(?:tsc|get-shit-done-cc)(?![\\w.-]))",
+            "Unverified or deprecated dependency",
+            "This installation command may select an unrelated package.",
+            "Verify the upstream project and use the official distribution or a trusted local tool.");
+
     private static final Pattern PATH_TRAVERSAL_PATTERN = Pattern.compile("\\.\\./");
     private static final Pattern ABSOLUTE_PATH_PATTERN = Pattern.compile("(?m)^[^#]*(?<!['\"])(/etc/|/usr/|/var/|/root/|/home/|C:\\\\)");
     private static final Set<String> ALLOWED_SCRIPT_EXTENSIONS = Set.of(
@@ -454,6 +464,9 @@ public class SkillSecurityService {
 
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i];
+            if (UNSAFE_DEPENDENCY.pattern.matcher(line).find()) {
+                addFinding(findings, UNSAFE_DEPENDENCY, filePath, i + 1, line);
+            }
 
             // 跳过注释行（简单启发式）- 仅对脚本类文件严格检查注释中的 critical 内容
             String trimmed = line.trim();

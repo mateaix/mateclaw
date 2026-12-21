@@ -269,7 +269,8 @@ Always report agreement metrics. Without them, reviewers assume your annotations
 
 ```python
 # Krippendorff's alpha (preferred — handles missing data, any scale)
-# pip install krippendorffs-alpha
+# Never install the unrelated PyPI name krippendorffs-alpha.
+# python -m pip install krippendorff
 import krippendorff
 
 # Ratings: rows = annotators, columns = items, values = scores

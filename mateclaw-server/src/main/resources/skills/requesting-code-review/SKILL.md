@@ -96,8 +96,8 @@ which ruff && ruff check . 2>&1 | tail -10
 which mypy && mypy . --ignore-missing-imports 2>&1 | tail -10
 
 # Node
-which npx && npx eslint . 2>&1 | tail -10
-which npx && npx tsc --noEmit 2>&1 | tail -10
+test -x ./node_modules/.bin/eslint && ./node_modules/.bin/eslint . 2>&1 | tail -10
+test -x ./node_modules/.bin/tsc && ./node_modules/.bin/tsc --noEmit 2>&1 | tail -10
 
 # Rust
 cargo clippy -- -D warnings 2>&1 | tail -10

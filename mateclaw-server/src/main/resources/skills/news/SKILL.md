@@ -73,35 +73,14 @@ browser_use(action="stop")
 
 当用户需要**定期追踪**某个来源而非单次查询时，使用 `blogwatcher-cli`。
 
-安装：`pip install blogwatcher-cli`（SQLite 后端，无需服务器）
+请使用内置 `blogwatcher` 技能指定的 [Go 项目](https://github.com/JulienTant/blogwatcher-cli)，不要从 PyPI 安装同名包。确认已安装该工具后，可运行：
 
 ```bash
-# 添加 RSS 源
-blogwatcher add --name "科技日报" --url https://www.stdaily.com/rss.xml
-
-# 添加 Atom 源（也支持）
-blogwatcher add --name "MIT Tech Review" --url https://www.technologyreview.com/feed/
-
-# 列出已订阅来源
-blogwatcher list
-
-# 拉取所有来源的新文章（增量，只返回未见过的）
-blogwatcher fetch --all
-
-# 拉取指定来源
-blogwatcher fetch --name "科技日报"
-
-# 查看最近 N 条条目
-blogwatcher entries --limit 20
-
-# 搜索历史条目
-blogwatcher search "人工智能 大模型"
-
-# 删除来源
-blogwatcher remove --name "科技日报"
+blogwatcher-cli add "科技日报" https://www.stdaily.com/rss.xml
+blogwatcher-cli blogs
+blogwatcher-cli scan
+blogwatcher-cli articles
 ```
-
-`blogwatcher fetch` 是**增量**的：只返回自上次 fetch 以来的新条目，不重复推送旧内容。
 
 **适用场景**：
 - 用户说"每天帮我看看某网站有什么新文章"
