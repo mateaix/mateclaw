@@ -252,6 +252,18 @@ export const mcpCatalog: McpCatalogEntry[] = [
     },
     credentialKeys: [{ key: 'EXA_API_KEY', required: true }],
   },
+  {
+    key: 'health-vietnam',
+    name: 'Health Vietnam',
+    description:
+      'Evidence-based medical guides, 16 clinical & health calculators, and Vietnam healthcare directory (12 read-only tools)',
+    docsUrl: 'https://github.com/healthvietnam/healthvietnam.com',
+    iconKey: 'health_vietnam',
+    config: {
+      transport: 'streamable_http',
+      url: 'https://healthvietnam.com/mcp',
+    },
+  },
 ]
 
 /** Two-letter abbreviation used in the fallback icon bubble. */
