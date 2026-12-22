@@ -78,6 +78,9 @@ public final class ProviderRequirements {
                 || pid.contains("llama.cpp")) {
             hintKey = "provider.hint.llamacppBaseUrlExample";
             hintArgs = Map.of("example", "http://127.0.0.1:8080/v1");
+        } else if (pid.contains("rapid-mlx") || pid.contains("rapidmlx") || pid.contains("rapid_mlx")) {
+            hintKey = "provider.hint.rapidMlxBaseUrlExample";
+            hintArgs = Map.of("example", "http://127.0.0.1:8000/v1");
         } else if (pid.contains("vllm")) {
             hintKey = "provider.hint.vllmBaseUrlExample";
             hintArgs = Map.of("example", "http://127.0.0.1:8000/v1");
