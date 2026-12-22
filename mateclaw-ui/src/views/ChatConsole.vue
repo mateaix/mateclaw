@@ -149,6 +149,12 @@
         @team-run-navigate="router.push($event)"
         @team-runs-load-more="loadMoreTeamRuns"
       >
+        <template #workbench>
+          <SalesWorkbench v-if="showSales"
+            :key="[currentWorkspaceId, selectedAgentId, currentConversationId].join(':')"
+            :agents="agents" :model="activeModels?.activeLlm?.model || ''"
+            :can-create="workspaceStore.isAtLeast('member')" @stage="stageSales" />
+        </template>
         <!-- Issue #81 v2 R2: blocking-only popup. Recoverable cases use the
              non-blocking <RecoverableModelBanner> below instead. -->
         <template v-if="blockingPrompt" #empty>
@@ -323,6 +329,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { mcToast } from '@/composables/useMcToast'
 import { ChatDotRound, Delete, Setting, UploadFilled } from '@element-plus/icons-vue'
+import SalesWorkbench from '@/components/chat/SalesWorkbench.vue'
+import { allowSales } from '@/components/chat/salesAnalysis'
 import { conversationApi, agentApi, modelApi, chatApi, cronJobApi, approvalApi } from '@/api/index'
 import { copyToClipboard } from '@/utils/clipboard'
 import { useFileDrop } from '@/composables/useFileDrop'
@@ -2247,6 +2255,25 @@ async function handleRewind(message: Message) {
   } catch (e: any) {
     mcToast.error(e?.message || t('chat.rewindFailed'))
   }
+}
+
+const showSales = computed(() => import.meta.env.VITE_SALES_WORKBENCH !== 'false'
+  && !!activeModels.value?.activeLlm?.model
+  && isEphemeralConversation(currentConversationId.value)
+  && allowSales(blockingPrompt.value || workerConversationReadOnly.value || workerRouteHint.value
+    || !!chatTeamCoordinator.value || !!workerRunContext.value,
+    isGenerating.value || uploadingAttachment.value, inputText.value, pendingAttachments.value.length))
+
+function stageSales(id: string, draft: string, created?: Agent) {
+  if (!showSales.value) return
+  if (created && String(created.id) === id && !agents.value.some(agent => String(agent.id) === id)) {
+    agents.value.push(created)
+    cachedAgents = [...agents.value]
+  }
+  const target = agents.value.find(agent => String(agent.id) === id)
+  if (!target) return
+  onAgentPicked(target.id)
+  inputText.value = draft
 }
 
 function sendSuggestion(text: string) {

@@ -16,6 +16,7 @@
             </div>
             <h2 class="welcome-title">Mate<span class="welcome-title-highlight">Claw</span></h2>
             <p class="welcome-subtitle">{{ subtitle }}</p>
+            <slot name="workbench" />
             <div v-if="suggestions.length" class="welcome-suggestions">
               <button
                 v-for="(s, i) in suggestions"
@@ -94,6 +95,11 @@
             @approve="(pendingId) => $emit('approve', pendingId)"
             @deny="(pendingId) => $emit('deny', pendingId)"
           />
+          <SalesReport
+            v-if="item.type === 'message' && salesRequests.has(item.messageIndex)"
+            :request="salesRequests.get(item.messageIndex)!"
+            :answer="item.message.contentParts?.find(part => part.type === 'text')?.text || item.message.content"
+          />
         </template>
         <div v-if="teamRunsHasMore" class="team-runs-more">
           <button data-chat-team-runs-load-more type="button" :disabled="teamRunsLoadingMore" @click="$emit('team-runs-load-more')">
@@ -147,6 +153,8 @@ import { useI18n } from 'vue-i18n'
 import { ArrowDown, ChatDotRound, DataLine, EditPen, Monitor, Right } from '@element-plus/icons-vue'
 
 const { t } = useI18n()
+import SalesReport from './SalesReport.vue'
+import { reportRequests } from './salesReport'
 import MessageBubble from './MessageBubble.vue'
 import CompressionSummary from './CompressionSummary.vue'
 import TeamAnnouncePanel from './TeamAnnouncePanel.vue'
@@ -229,6 +237,8 @@ const timelineItems = computed<TeamRunTimelineItem[]>(() => {
     messageIndex,
   }))
 })
+
+const salesRequests = computed(() => reportRequests(props.messages))
 
 // 判断消息是否为压缩摘要
 const isCompressionSummary = (msg: Message) => {

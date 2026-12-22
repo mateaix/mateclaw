@@ -33,6 +33,7 @@
     "element-plus": "^2.9.1",
     "exceljs": "^4.4.0",
     "highlight.js": "^11.11.1",
+    "jszip": "^3.10.1",
     "katex": "^0.16.45",
     "marked": "^15.0.6",
     "marked-highlight": "^2.2.3",
