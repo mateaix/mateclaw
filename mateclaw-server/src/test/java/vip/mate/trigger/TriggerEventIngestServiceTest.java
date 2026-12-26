@@ -24,13 +24,21 @@ import vip.mate.workflow.repository.WorkflowRunMapper;
 import vip.mate.workflow.runtime.StubAgentInvoker;
 import vip.mate.workflow.runtime.StubAgentInvokerConfig;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -157,6 +165,90 @@ class TriggerEventIngestServiceTest {
 
         var results = ingest.ingest(envelope(ws, "evt-late", "u", "webhook"));
         assertEquals(TriggerEventIngestService.Reason.EXHAUSTED, results.get(0).droppedReason());
+    }
+
+    @Test
+    @DisplayName("Concurrent events cannot fire a trigger past max_fires.")
+    void concurrentEventsRespectMaxFires() throws Exception {
+        long ws = 96000L;
+        TriggerEntity t = createTrigger(ws, "race-once", 9600L, "webhook", 60, 60);
+        bindGraph(9600L);
+        stubInvoker.respond("greeter", "ok");
+        setMaxFires(t, 1L);
+
+        var results = ingestConcurrently(ws, 8);
+
+        assertEquals(1, results.stream().filter(TriggerEventIngestService.IngestResult::fired).count());
+        assertEquals(1, runMapper.selectCount(new LambdaQueryWrapper<WorkflowRunEntity>()
+                .eq(WorkflowRunEntity::getWorkflowId, 9600L)));
+        assertEquals(1L, triggerMapper.selectById(t.getId()).getFireCount());
+    }
+
+    @Test
+    @DisplayName("Concurrent fires are all counted.")
+    void concurrentFiresAreAllCounted() throws Exception {
+        long ws = 97000L;
+        TriggerEntity t = createTrigger(ws, "race-count", 9700L, "webhook", 60, 60);
+        bindGraph(9700L);
+        stubInvoker.respond("greeter", "ok");
+
+        var results = ingestConcurrently(ws, 8);
+
+        assertEquals(8, results.stream().filter(TriggerEventIngestService.IngestResult::fired).count());
+        assertEquals(8L, triggerMapper.selectById(t.getId()).getFireCount());
+    }
+
+    @Test
+    @DisplayName("A failed dispatch gives its reserved fire back.")
+    void failedDispatchDoesNotUseUpMaxFires() {
+        long ws = 98000L;
+        TriggerEntity t = createTrigger(ws, "retry", 9800L, "webhook", 60, 60);
+        bindGraph(9800L);
+        stubInvoker.respondWithThrow("greeter", new IllegalStateException("boom"));
+        setMaxFires(t, 1L);
+
+        var failed = ingest.ingest(envelope(ws, "evt-1", "u", "webhook"));
+        assertEquals(TriggerEventIngestService.Reason.DISPATCH_ERROR, failed.get(0).droppedReason());
+        TriggerEntity row = triggerMapper.selectById(t.getId());
+        assertEquals(0L, row.getFireCount());
+        assertNotNull(row.getLastError());
+
+        bindGraph(9800L);
+        stubInvoker.respond("greeter", "ok");
+        assertTrue(ingest.ingest(envelope(ws, "evt-2", "u", "webhook")).get(0).fired());
+        row = triggerMapper.selectById(t.getId());
+        assertEquals(1L, row.getFireCount());
+        assertNull(row.getLastError());
+        assertNotNull(row.getLastFiredAt());
+    }
+
+    private void setMaxFires(TriggerEntity t, long maxFires) {
+        TriggerEntity row = triggerMapper.selectById(t.getId());
+        row.setMaxFires(maxFires);
+        triggerMapper.updateById(row);
+    }
+
+    private List<TriggerEventIngestService.IngestResult> ingestConcurrently(long workspaceId, int events)
+            throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(events);
+        try {
+            CyclicBarrier start = new CyclicBarrier(events);
+            List<Future<TriggerEventIngestService.IngestResult>> futures = new ArrayList<>();
+            for (int i = 0; i < events; i++) {
+                TriggerEventEnvelope event = envelope(workspaceId, "evt-" + i, "u", "webhook");
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    return ingest.ingest(event).get(0);
+                }));
+            }
+            List<TriggerEventIngestService.IngestResult> results = new ArrayList<>();
+            for (Future<TriggerEventIngestService.IngestResult> f : futures) {
+                results.add(f.get(60, TimeUnit.SECONDS));
+            }
+            return results;
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private TriggerEntity createTrigger(long workspaceId, String name, long workflowId,
