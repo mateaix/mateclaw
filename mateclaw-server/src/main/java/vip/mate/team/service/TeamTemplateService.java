@@ -22,7 +22,6 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -44,19 +43,12 @@ public class TeamTemplateService {
 
     public List<Role> preview(Long workspace, String key, boolean zh) {
         Definition template = catalog.resolve(workspace, key, zh);
-        List<AgentEntity> available = available(workspace);
+        var matches = TeamDutyMatcher.recommend(template.seats(), available(workspace));
         List<Role> roles = new ArrayList<>();
-        Set<Long> suggested = new HashSet<>();
         for (Seat seat : template.seats()) {
-            List<AgentEntity> eligible = available.stream().filter(a -> eligible(seat, a)).toList();
-            Long suggestion = eligible.stream().filter(a -> !suggested.contains(a.getId()))
-                    .filter(a -> {
-                        String text = (a.getName() + " " + a.getTags()).toLowerCase(Locale.ROOT);
-                        return seat.hints().stream().anyMatch(text::contains);
-                    }).map(AgentEntity::getId).findFirst().orElse(null);
-            if (suggestion != null) suggested.add(suggestion);
-            roles.add(new Role(seat.key(), seat.title(), seat.duty(),
-                    eligible.stream().map(a -> new Candidate(a.getId(), a.getName())).toList(), suggestion));
+            List<Candidate> candidates = matches.ranked().get(seat.key()).stream()
+                    .map(candidate -> new Candidate(candidate.employee().getId(), candidate.employee().getName())).toList();
+            roles.add(new Role(seat.key(), seat.title(), seat.duty(), candidates, matches.suggested().get(seat.key())));
         }
         return roles;
     }
@@ -118,7 +110,7 @@ public class TeamTemplateService {
             AgentEntity agent;
             if (existing.containsKey(seat.key())) {
                 agent = available.get(existing.get(seat.key()));
-                if (agent == null || !eligible(seat, agent)) {
+                if (agent == null || !seat.eligible(agent)) {
                     throw new MateClawException(409, title + (zh ? "：所选员工已不可用，请重新选择。" : ": employee unavailable. Select another."));
                 }
             } else {
@@ -165,8 +157,4 @@ public class TeamTemplateService {
         return enabled.stream().filter(a -> !occupied.contains(a.getId())).toList();
     }
 
-    private boolean eligible(Seat seat, AgentEntity agent) {
-        return !"lead".equals(seat.key()) || agent.getRuntimeType() == null
-                || agent.getRuntimeType().isBlank() || "native".equalsIgnoreCase(agent.getRuntimeType());
-    }
 }

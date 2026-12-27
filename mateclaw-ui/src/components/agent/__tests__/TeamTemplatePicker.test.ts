@@ -1,4 +1,4 @@
-import { createApp, nextTick } from 'vue'
+import { createApp } from 'vue'
 import { createI18n } from 'vue-i18n'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { expect, it, vi } from 'vitest'
@@ -33,16 +33,15 @@ it('identifies the missing role, confirms the hire, preserves available choices 
     const picker = host.querySelector('select')!
     picker.value = 'team-7'
     picker.dispatchEvent(new Event('change'))
-    await vi.waitFor(() => expect(host.textContent).toContain('待补：风险评审员'))
+    await vi.waitFor(() => expect(host.querySelector('[aria-label="风险评审员"]')).not.toBeNull())
     expect(preview).toHaveBeenLastCalledWith('team-7', 'zh-CN')
     const submit = host.querySelector<HTMLButtonElement>('button[type=submit]')!
     const risk = host.querySelectorAll('select')[3]
-    expect(submit.disabled).toBe(true)
+    expect(submit.disabled).toBe(false)
+    expect(risk.selectedOptions[0].textContent).toContain('待补人')
     expect(Array.from(risk.options).filter(option => option.disabled)).toHaveLength(2)
-    risk.value = 'new'
-    risk.dispatchEvent(new Event('change'))
-    await nextTick()
-    expect(host.textContent).toContain('需新建 1 位员工')
+    expect(host.textContent).toContain('复用 2 位员工')
+    expect(submit.textContent).toContain('补建 1 位并进入对话')
     const send = () => host.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
     send()
     await vi.waitFor(() => expect(host.textContent).toContain('请重新选择'))

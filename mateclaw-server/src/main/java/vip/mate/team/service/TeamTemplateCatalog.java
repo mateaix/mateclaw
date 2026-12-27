@@ -10,7 +10,6 @@ import vip.mate.team.model.AgentTeamMemberEntity;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 
 @Component
@@ -21,7 +20,16 @@ public class TeamTemplateCatalog {
     private final AgentService agents;
 
     public record Entry(String id, String name, String description) {}
-    record Seat(String key, String title, String duty, List<String> hints, boolean reviewer) {}
+    record Seat(String key, String title, String duty, List<String> hints, boolean reviewer, String matchDuty) {
+        Seat(String key, String title, String duty, List<String> hints, boolean reviewer) {
+            this(key, title, duty, hints, reviewer, duty);
+        }
+
+        boolean eligible(AgentEntity agent) {
+            String runtime = agent.getRuntimeType();
+            return !"lead".equals(key) || runtime == null || runtime.isBlank() || "native".equalsIgnoreCase(runtime);
+        }
+    }
     record Definition(Entry entry, List<Seat> seats) {}
 
     private static Entry reviewEntry(boolean zh) {
@@ -66,7 +74,10 @@ public class TeamTemplateCatalog {
             if (employee == null || !Objects.equals(workspace, employee.getWorkspaceId())) throw missing();
             boolean lead = member.getAgentId().equals(team.getLeadAgentId());
             String name = employee.getName();
-            String duty = employee.getDescription();
+            String duty = TeamCoordinatorPolicy.setting(team.getSettings(), "teamDuties", member.getAgentId().toString());
+            if (duty == null) duty = TeamCoordinatorPolicy.setting(team.getSettings(), "reviewDuties", member.getAgentId().toString());
+            if (duty == null || duty.isBlank()) duty = employee.getDescription();
+            String matchDuty = duty;
             if (lead) {
                 String leadDuty = zh ? "负责主持、派工与汇总。" : "Lead the team, delegate and consolidate results.";
                 duty = duty == null || duty.isBlank() ? leadDuty : leadDuty + " " + duty;
@@ -74,7 +85,7 @@ public class TeamTemplateCatalog {
                 duty = zh ? "完成分派的任务并提交结论。" : "Complete assigned work and report findings.";
             }
             seats.add(new Seat(lead ? "lead" : "seat-" + member.getId(), name, duty,
-                    List.of(name.toLowerCase(Locale.ROOT)), "reviewer".equals(member.getRole())));
+                    List.of(), "reviewer".equals(member.getRole()), matchDuty));
         }
         if (seats.stream().noneMatch(seat -> seat.key().equals("lead"))) throw missing();
         return new Definition(entry(team), seats);

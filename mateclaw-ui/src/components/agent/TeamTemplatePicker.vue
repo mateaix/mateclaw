@@ -18,8 +18,9 @@ const saving = ref(false)
 const error = ref('')
 let version = 0
 let requestId = ''
-const missing = computed(() => roles.value.filter(role => !selections.value[role.key]))
-const hireCount = computed(() => Object.values(selections.value).filter(value => value === 'new').length)
+const reuseCount = computed(() => roles.value.filter(({ key }) =>
+  selections.value[key] && selections.value[key] !== 'new').length)
+const hireCount = computed(() => roles.value.length - reuseCount.value)
 
 function newRequestId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16))
@@ -80,12 +81,13 @@ function toggle() {
 }
 
 async function create() {
-  if (loading.value || saving.value || !roles.value.length || missing.value.length) return
+  if (loading.value || saving.value || !roles.value.length) return
   const ticket = version
   saving.value = true
   error.value = ''
   try {
-    const { data } = await teamApi.createFromTemplate(selected.value, requestId, { ...selections.value }, locale.value)
+    const assignments = Object.fromEntries(roles.value.map(({ key }) => [key, selections.value[key] || 'new']))
+    const { data } = await teamApi.createFromTemplate(selected.value, requestId, assignments, locale.value)
     if (ticket !== version) return
     emit('created')
     await router.push({ path: '/chat', query: { teamId: data.id, agentId: data.leadAgentId, action: 'newChat' } })
@@ -124,8 +126,8 @@ onBeforeUnmount(() => version++)
       </p>
       <label v-for="role in roles" :key="role.key">
         <span><strong>{{ role.title }}</strong><small>{{ role.duty }}</small></span>
-        <select v-model="selections[role.key]" :aria-label="role.title" :disabled="loading || saving">
-          <option value="">{{ t('teamTemplate.select') }}</option>
+        <select v-model="selections[role.key]" :class="{ vacant: !selections[role.key] }" :aria-label="role.title" :disabled="loading || saving">
+          <option value="">{{ t('teamTemplate.vacant') }}</option>
           <option v-for="item in role.candidates" :key="item.id" :value="item.id"
             :disabled="Object.entries(selections).some(([key, id]) => key !== role.key && id === item.id)">
             {{ item.name }}
@@ -135,10 +137,11 @@ onBeforeUnmount(() => version++)
       </label>
       <footer v-if="roles.length">
         <span aria-live="polite">
-          <template v-if="missing.length">{{ t('teamTemplate.missing', { role: missing.map(item => item.title).join(' / ') }) }}</template>
-          <template v-else-if="hireCount">{{ t('teamTemplate.newCount', { count: hireCount }) }}</template>
+          {{ t('teamTemplate.reuseCount', { count: reuseCount }) }}
         </span>
-        <button type="submit" :disabled="loading || saving || !!missing.length">{{ t(saving ? 'teamTemplate.creating' : 'teamTemplate.create') }}</button>
+        <button type="submit" :disabled="loading || saving">
+          {{ saving ? t('teamTemplate.creating') : hireCount ? t('teamTemplate.fillAndChat', { count: hireCount }) : t('teamTemplate.create') }}
+        </button>
       </footer>
     </form>
   </section>
@@ -153,6 +156,7 @@ p, small, footer { color: var(--mc-text-secondary); font-size: 13px; }
 form { display: grid; gap: 14px; border-top: 1px solid var(--mc-border); padding-top: 16px; margin-top: 16px; }
 label span { display: grid; gap: 4px; font-size: 14px; }
 select, button { border: 1px solid var(--mc-border); background: var(--mc-bg-elevated); color: inherit; padding: 8px 12px; border-radius: 8px; font: inherit; font-size: 13px; }
+select.vacant { border-style: dashed; }
 button { cursor: pointer; white-space: nowrap; }
 button:disabled { cursor: default; opacity: .5; }
 button[type="submit"] { color: white; background: var(--mc-primary); }
