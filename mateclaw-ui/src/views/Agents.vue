@@ -89,7 +89,7 @@
 
         <!-- Agent card grid -->
         <EmployeeTeamRoster v-if="activeFilter === 'teams'" :key="workspaceStore.currentWorkspaceId ?? ''"
-          :agents="agents" :search="searchText" />
+          :agents="agents" :search="searchText" :can-create="workspaceStore.isAtLeast('admin')" />
         <div class="agent-grid" v-else-if="filteredAgents.length > 0">
           <div
             v-for="agent in filteredAgents"

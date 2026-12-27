@@ -47,6 +47,9 @@ public class TeamEventChannel {
             payload.put("subject", task.getSubject());
             payload.put("teamId", String.valueOf(task.getTeamId()));
             payload.put("assigneeAgentId", String.valueOf(task.getAssigneeAgentId()));
+            if (task.getLeadConversationId() != null) {
+                payload.put("leadConversationId", task.getLeadConversationId());
+            }
             if (task.getRunId() != null) {
                 payload.put("runId", String.valueOf(task.getRunId()));
             } else {

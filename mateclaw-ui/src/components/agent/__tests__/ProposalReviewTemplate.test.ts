@@ -1,0 +1,50 @@
+import { createApp, nextTick } from 'vue'
+import { createI18n } from 'vue-i18n'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { expect, it, vi } from 'vitest'
+import { teamApi, type ReviewTemplateRole } from '@/api'
+import zh from '@/i18n/locales/zh-CN'
+import ProposalReviewTemplate from '../ProposalReviewTemplate.vue'
+
+it('identifies the missing role, confirms the hire, preserves available choices on conflict and opens the new team chat', async () => {
+  const candidates = [{ id: '90071992547409931', name: '主持人' }, { id: '2', name: '项目经理' }]
+  const roles: ReviewTemplateRole[] = [
+    { key: 'lead', title: '评审主持人', duty: '汇总', candidates, suggestedId: candidates[0].id },
+    { key: 'delivery', title: '交付评审员', duty: '比较时间', candidates, suggestedId: '2' },
+    { key: 'risk', title: '风险评审员', duty: '核查风险', candidates, suggestedId: null },
+  ]
+  vi.spyOn(teamApi, 'reviewTemplate').mockResolvedValue({ data: roles })
+  const create = vi.spyOn(teamApi, 'createReviewTeam').mockRejectedValueOnce(new Error('请重新选择'))
+    .mockResolvedValue({ data: { id: '45', leadAgentId: candidates[0].id } } as never)
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/', component: { render: () => null } }, { path: '/chat', component: { render: () => null } },
+  ] })
+  const app = createApp(ProposalReviewTemplate)
+  app.use(router)
+  app.use(createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zh } }))
+  const host = document.createElement('div')
+  try {
+    app.mount(host)
+    host.querySelector('button')!.click()
+    await vi.waitFor(() => expect(host.textContent).toContain('待补：风险评审员'))
+    const submit = host.querySelector<HTMLButtonElement>('button[type=submit]')!
+    const risk = host.querySelectorAll('select')[2]
+    expect(submit.disabled).toBe(true)
+    expect(Array.from(risk.options).filter(option => option.disabled)).toHaveLength(2)
+    risk.value = 'new'
+    risk.dispatchEvent(new Event('change'))
+    await nextTick()
+    expect(host.textContent).toContain('需新建 1 位员工')
+    const send = () => host.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    send()
+    await vi.waitFor(() => expect(host.textContent).toContain('请重新选择'))
+    send()
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/chat'))
+    expect(create.mock.calls[0]).toEqual(create.mock.calls[1])
+    expect(create.mock.calls[0][1]).toEqual({ lead: candidates[0].id, delivery: '2', risk: 'new' })
+    expect(router.currentRoute.value.query).toEqual({ teamId: '45', agentId: candidates[0].id, action: 'newChat' })
+  } finally {
+    app.unmount()
+    vi.restoreAllMocks()
+  }
+})

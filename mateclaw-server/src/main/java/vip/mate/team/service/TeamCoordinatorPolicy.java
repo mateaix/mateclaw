@@ -1,6 +1,8 @@
 package vip.mate.team.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -17,7 +19,7 @@ import java.util.Set;
 @Component
 @RequiredArgsConstructor
 public class TeamCoordinatorPolicy {
-    private static final ObjectMapper JSON = new ObjectMapper().enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    private static final ObjectMapper JSON = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     private final AgentTeamMapper teamMapper;
 
     public static final Set<String> TOOLS = Set.of(
@@ -54,6 +56,16 @@ public class TeamCoordinatorPolicy {
         }
     }
 
+    public static String setting(String settings, String... path) {
+        try {
+            JsonNode value = object(settings);
+            for (String key : path) value = value.path(key);
+            return value.isTextual() ? value.asText() : null;
+        } catch (MateClawException invalidLegacySettings) {
+            return null;
+        }
+    }
+
     public static String mergeSettings(String existing, String patch) {
         if (patch == null || patch.isBlank()) throw invalidSettings();
         ObjectNode merged = object(existing);
@@ -74,7 +86,7 @@ public class TeamCoordinatorPolicy {
             JsonNode mode = object.get("coordinatorMode");
             if (mode != null && !mode.isBoolean()) throw invalidSettings();
             return object;
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        } catch (JsonProcessingException e) {
             throw invalidSettings();
         }
     }

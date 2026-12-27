@@ -10,6 +10,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class ChatResultCollectorTest {
 
     @Test
+    void excludesToolNarrationFromTheWorkerResult() {
+        String answer = "{\"status\":\"COMPLETED\",\"result\":\"reviewed\",\"evidence\":\"calculation\"}";
+        AgentService.ChatResult result = ChatResultCollector.collect(Flux.just(
+                AgentService.StreamDelta.segmentOnly("Calculating", null, ContentKind.PRE_TOOL_NARRATION),
+                AgentService.StreamDelta.finalAnswer(answer, true)));
+        assertEquals(answer, result.content());
+    }
+
+    @Test
     void cumulativeUsageUpdatesAreReplacedByFinalUsage() {
         AgentService.ChatResult result = ChatResultCollector.collect(Flux.just(
                 AgentService.StreamDelta.event("_usage_update", Map.of("promptTokens", 100, "completionTokens", 20)),

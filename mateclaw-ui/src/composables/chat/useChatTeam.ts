@@ -81,9 +81,11 @@ export function useChatTeam(
           } catch {}
           if (!valid()) return
           team.value = data.team.team
+          let duties: Record<string, unknown> = {}
           try {
-            coordinatorMode.value =
-              JSON.parse(team.value.settings || '{}')?.coordinatorMode === true
+            const settings = JSON.parse(team.value.settings || '{}')
+            coordinatorMode.value = settings?.coordinatorMode === true
+            duties = settings?.reviewDuties || {}
           } catch {
             coordinatorMode.value = false
           }
@@ -91,6 +93,7 @@ export function useChatTeam(
             .filter((m) => m.agentId !== String(agent) && m.role !== 'lead')
             .map((m) => ({
               ...m,
+              description: typeof duties[m.agentId] === 'string' ? String(duties[m.agentId]) : m.description,
               activity:
                 tasks === null
                   ? 'unknown'

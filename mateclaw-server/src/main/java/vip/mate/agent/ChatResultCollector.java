@@ -29,7 +29,7 @@ final class ChatResultCollector {
                 Map<String, Object> data = delta.eventData();
                 Object reason = data != null ? data.get("reason") : null;
                 if (reason != null) finishReason[0] = reason.toString();
-            } else if (delta.content() != null) {
+            } else if (!delta.segmentOnly() && delta.content() != null) {
                 content.append(delta.content());
             }
         }).blockLast(Duration.ofMinutes(10));
