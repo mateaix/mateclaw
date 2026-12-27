@@ -1229,6 +1229,7 @@ export interface TeamRun {
 const TEAM_RUN_READ_TIMEOUT_MS = 15_000
 
 export const teamRunApi = {
+  confirmDispatch: (runId: string) => http.post(`/team-runs/${runId}/confirm-dispatch`),
   get: (runId: string) => http.get(`/team-runs/${runId}`, { timeout: TEAM_RUN_READ_TIMEOUT_MS }),
   listByTeamPage: (
     teamId: string,

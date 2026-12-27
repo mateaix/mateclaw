@@ -2,7 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowDown } from '@element-plus/icons-vue'
-import type { TeamRun, TeamRunTask } from '@/api'
+import { teamRunApi, type TeamRun, type TeamRunTask } from '@/api'
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore'
 import TeamRunDeliverySummary from './TeamRunDeliverySummary.vue'
 import TeamRunProgress from './TeamRunProgress.vue'
 import TeamRunStatus from './TeamRunStatus.vue'
@@ -27,6 +28,24 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const confirming = ref(false)
+const confirmFailed = ref(false)
+const confirmedId = ref('')
+const question = computed(() => props.run.attentionItems?.find(item => item.type === 'dispatch_confirmation'))
+const mayConfirm = computed(() => question.value && useWorkspaceStore().isAtLeast('admin'))
+async function confirmDispatch() {
+  if (confirming.value) return
+  confirming.value = true
+  confirmFailed.value = false
+  try {
+    await teamRunApi.confirmDispatch(props.run.id)
+    confirmedId.value = props.run.id
+  } catch {
+    confirmFailed.value = true
+  } finally {
+    confirming.value = false
+  }
+}
 const isExpanded = ref(props.expanded)
 const outcomePreview = computed(() => {
   const text = (props.run.finalSummary || '')
@@ -68,6 +87,12 @@ function toggle() {
           <span v-if="deliverableCount" data-team-run-deliverable-count>{{ deliverableCount }} {{ t('teamRuns.deliverables') }}</span>
           <span v-if="attentionCount" data-team-run-attention-count>{{ attentionCount }} {{ t('teamRuns.attention') }}</span>
         </span>
+        <span v-for="item in run.attentionItems?.filter(a => ['missing_assignee', 'approval', 'review', 'replay_uncertain'].includes(a.type))" :key="item.id" class="run-card__objective">
+          {{ t(`teamRuns.actionHint.${item.type}`, { subject: item.message }) }}
+        </span>
+        <span v-if="question && confirmedId !== run.id" class="run-card__objective">
+          {{ t('teamRuns.actionHint.dispatch_confirmation', { subject: question.message }) }}
+        </span>
         <TeamRunStatus
           :status="run.status"
           :started-at="run.startedAt"
@@ -80,6 +105,10 @@ function toggle() {
         <el-icon class="run-card__arrow" :class="{ 'is-expanded': isExpanded }" :size="15"><ArrowDown /></el-icon>
       </span>
     </button>
+    <button v-if="mayConfirm && confirmedId !== run.id" type="button" class="btn-secondary" :disabled="confirming" @click="confirmDispatch">
+      {{ t('teamRuns.confirmDispatch') }}
+    </button>
+    <span v-if="confirmFailed" role="alert">{{ t('teamRuns.retryLoad') }}</span>
     <TeamRunDeliverySummary
       v-if="isExpanded"
       :id="`team-run-detail-${run.id}`"

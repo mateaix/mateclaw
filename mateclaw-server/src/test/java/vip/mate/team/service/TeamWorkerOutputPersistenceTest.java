@@ -23,9 +23,9 @@ import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 import vip.mate.agent.AgentService;
-import vip.mate.agent.repository.AgentMapper;
 import vip.mate.agent.graph.executor.ToolResultProperties;
 import vip.mate.agent.graph.executor.ToolResultStorage;
+import vip.mate.agent.repository.AgentMapper;
 import vip.mate.approval.ApprovalWorkflowService;
 import vip.mate.approval.repository.ToolApprovalMapper;
 import vip.mate.auth.service.AuthService;
@@ -34,40 +34,63 @@ import vip.mate.channel.web.ChatStreamTracker;
 import vip.mate.config.MybatisPlusConfig;
 import vip.mate.i18n.I18nService;
 import vip.mate.task.repository.AsyncTaskMapper;
+import vip.mate.team.event.TeamTasksDelegatedEvent;
 import vip.mate.team.model.AgentTeamEntity;
+import vip.mate.team.model.TeamRunCreateCommand;
+import vip.mate.team.model.TeamTaskCreateCommand;
 import vip.mate.team.model.TeamTaskStatus;
 import vip.mate.team.repository.TeamRunMapper;
 import vip.mate.team.repository.TeamTaskCommentMapper;
 import vip.mate.team.repository.TeamTaskEventMapper;
 import vip.mate.team.repository.TeamTaskMapper;
 import vip.mate.team.tool.TeamTasksTool;
-import vip.mate.tool.builtin.ToolExecutionContext;
 import vip.mate.tool.builtin.ReadFileTool;
+import vip.mate.tool.builtin.ToolExecutionContext;
 import vip.mate.workspace.conversation.ConversationService;
 import vip.mate.workspace.conversation.repository.ConversationMapper;
 import vip.mate.workspace.conversation.repository.MessageMapper;
 import vip.mate.workspace.core.service.ChatUploadLocationResolver;
 import vip.mate.workspace.core.service.WorkspaceService;
 
-import java.util.Optional;
-import java.util.UUID;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.util.regex.Pattern;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 /** Real MyBatis/H2 persistence and service gates; only the model and external scheduling are stubbed. */
 class TeamWorkerOutputPersistenceTest {
     private JdbcTemplate jdbc;
     private ConversationService conversations;
     private TeamTaskService tasks;
+    private TeamRunService runs;
+    private ApplicationEventPublisher delegationEvents;
     private TeamTasksTool tool;
     private TeamDispatchService dispatch;
     private AgentService agents;
@@ -121,6 +144,11 @@ class TeamWorkerOutputPersistenceTest {
         var taskTarget = new TeamTaskService(session.getMapper(TeamTaskMapper.class),
                 session.getMapper(TeamTaskCommentMapper.class), session.getMapper(TeamTaskEventMapper.class),
                 teamService, mock(TeamRunProjectionScheduler.class), runService);
+        runs = runService;
+        delegationEvents = mock(ApplicationEventPublisher.class);
+        taskTarget.setEventPublisher(delegationEvents);
+        when(teamService.isMember(10L, 3L)).thenReturn(true);
+        when(teamService.nextTaskNumber(10L)).thenReturn(6, 7);
         var proxy = new ProxyFactory(taskTarget);
         proxy.setProxyTargetClass(true);
         proxy.addAdvice(new TransactionInterceptor(new DataSourceTransactionManager(source),
@@ -157,9 +185,55 @@ class TeamWorkerOutputPersistenceTest {
         ToolExecutionContext.clear();
     }
 
+    @Test
+    void boardAssignmentsDispatchOnlyWhenCompleteAndRepeatedCreatesReturnOriginalTasks() {
+        String plan = TeamDispatchPlan.metadata(List.of("Activity A", "Activity B"), null);
+        var run = runs.startRun(TeamRunCreateCommand.builder().teamId(10L).workspaceId(30L)
+                .leadAgentId(1L).leadConversationId("lead-conv").originMessageId(99L)
+                .title("Board budget review").objective("Choose one activity").metadata(plan).build());
+        var first = TeamTaskCreateCommand.builder().teamId(10L).runId(run.getId())
+                .subject("Activity A").assigneeAgentId(2L).build();
+        var second = TeamTaskCreateCommand.builder().teamId(10L).runId(run.getId())
+                .subject("Activity B").assigneeAgentId(3L).build();
+
+        var existing = tasks.createTask(first);
+        assertEquals(existing.getId(), tasks.createTask(first).getId());
+        var partial = runs.getRun(run.getId(), 30L);
+        assertEquals("planning", partial.status());
+        assertEquals("Activity B", partial.attentionItems().getFirst().message());
+        assertThrows(IllegalStateException.class, () -> runs.sealRun(run.getId(), 30L));
+        verifyNoInteractions(delegationEvents);
+
+        var last = tasks.createTask(second);
+        assertEquals(last.getId(), tasks.createTask(second).getId());
+        assertFalse(runs.sealRunWithResult(run.getId(), 30L).transitioned());
+        var ready = runs.getRun(run.getId(), 30L);
+        assertEquals("running", ready.status());
+        assertEquals(2, ready.tasks().size());
+        assertTrue(ready.attentionItems().isEmpty());
+        verify(delegationEvents, times(1)).publishEvent(new TeamTasksDelegatedEvent(10L));
+    }
+
+    @Test
+    void explicitConsentHoldsACompleteBoardUntilConfirmedOnce() {
+        var run = runs.startRun(TeamRunCreateCommand.builder().teamId(10L).workspaceId(30L)
+                .leadAgentId(1L).leadConversationId("lead-conv").originMessageId(100L)
+                .objective("Board review").metadata(TeamDispatchPlan.metadata(List.of("Vote"), "Proceed with the vote?")).build());
+        tasks.createTask(TeamTaskCreateCommand.builder().teamId(10L).runId(run.getId())
+                .subject("Vote").assigneeAgentId(2L).build());
+        assertEquals("Proceed with the vote?", runs.getRun(run.getId(), 30L).attentionItems().getFirst().message());
+        assertThrows(IllegalStateException.class, () -> runs.sealRun(run.getId(), 30L));
+        assertThrows(IllegalArgumentException.class, () -> runs.confirmDispatch(run.getId(), 31L));
+        verifyNoInteractions(delegationEvents);
+        var app = new TeamRunApplicationService(runs, tasks, delegationEvents);
+        assertEquals("running", app.confirmDispatch(run.getId(), 30L).status());
+        assertTrue(app.confirmDispatch(run.getId(), 30L).attentionItems().isEmpty());
+        verify(delegationEvents, times(1)).publishEvent(new TeamTasksDelegatedEvent(10L));
+    }
+
     private String output() {
         return tool.team_tasks("output", "5", null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     private void runWorker(String reply) {
@@ -264,7 +338,7 @@ class TeamWorkerOutputPersistenceTest {
             ToolExecutionContext.set(invocation.getArgument(2), "system");
             try {
                 String response = tool.team_tasks("complete", "5", null, null, null, null, null,
-                        null, null, null, null, full, null, null, null, null, null, null, null, null, null);
+                        null, null, null, null, full, null, null, null, null, null, null, null, null, null, null);
                 assertTrue(response.startsWith("Error:"));
                 assertTrue(response.contains("8000"));
                 assertEquals(TeamTaskStatus.IN_PROGRESS, tasks.getTask(5L).getStatus());
@@ -295,7 +369,7 @@ class TeamWorkerOutputPersistenceTest {
 
         assertTrue(preview.startsWith(ToolResultStorage.SPILL_MARKER_PREFIX));
         assertTrue(preview.contains("read_file"));
-        var pathMatcher = java.util.regex.Pattern.compile("path=(\\S+)").matcher(preview);
+        var pathMatcher = Pattern.compile("path=(\\S+)").matcher(preview);
         assertTrue(pathMatcher.find());
         Path spill = Path.of(pathMatcher.group(1));
         assertEquals(retrieved, Files.readString(spill));
@@ -355,7 +429,7 @@ class TeamWorkerOutputPersistenceTest {
     }
     private String retryAsLead() {
         return tool.team_tasks("retry", "5", null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     @Test
@@ -419,14 +493,14 @@ class TeamWorkerOutputPersistenceTest {
     void concurrentLeadRetriesHaveOneWinnerAndCannotResetBudget() throws Exception {
         jdbc.update("UPDATE mate_team_task SET status='failed',dispatch_count=2 WHERE id=5");
         var start=new CountDownLatch(1);
-        java.util.concurrent.Callable<String> retry=()->{
+        Callable<String> retry=()->{
             ToolExecutionContext.set("lead-conv","system");
             try {start.await();return retryAsLead();}
             finally {ToolExecutionContext.clear();}
         };
         try(var pool=Executors.newFixedThreadPool(2)) {
             var first=pool.submit(retry);var second=pool.submit(retry);start.countDown();
-            var replies=java.util.List.of(first.get(10,TimeUnit.SECONDS),second.get(10,TimeUnit.SECONDS));
+            var replies=List.of(first.get(10,TimeUnit.SECONDS),second.get(10,TimeUnit.SECONDS));
             assertEquals(1,replies.stream().filter(r->r.startsWith("✓")).count());
             assertEquals(1,replies.stream().filter(r->r.startsWith("Error:")).count());
         }

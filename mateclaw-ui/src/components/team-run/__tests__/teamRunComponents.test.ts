@@ -13,6 +13,7 @@ const messages = {
     },
     duration: { day: 'd', hour: 'h', minute: 'm', second: 's' },
     progress: '{done} of {total} complete',
+    actionHint: { missing_assignee: 'Waiting for an assignee: {subject}', review: 'Please review: {subject}' },
     tasks: 'Tasks', emptyTasks: 'No tasks in this run', assignee: 'Assignee', dependencies: 'Dependencies',
     noDependencies: 'None', result: 'Result', noResult: 'No result yet', summary: 'Summary',
     noSummary: 'No summary yet', outcome: 'Outcome', attention: 'Needs attention', noAttention: 'No action needed',
@@ -51,6 +52,16 @@ afterEach(() => {
 })
 
 describe('TeamRunCard', () => {
+  it.each([
+    ['missing_assignee', 'Waiting for an assignee: Board budget'],
+    ['review', 'Please review: Board budget'],
+  ])('explains %s without expanding the card', (type, expected) => {
+    const run = sampleRun({ attentionItems: [
+      { id: 'slot', type, severity: 'action', priority: 0, taskId: null, message: 'Board budget', createdAt: null },
+    ] })
+    expect(mount(TeamRunCard, { run }).textContent).toContain(expected)
+  })
+
   it('renders a bounded collapsed delivery preview and canonical counts', () => {
     const long = `## Decision\n\n${'evidence '.repeat(80)}`
     const host = mount(TeamRunCard, { run: sampleRun({

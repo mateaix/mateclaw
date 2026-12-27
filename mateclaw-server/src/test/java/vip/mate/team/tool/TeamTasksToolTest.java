@@ -1,16 +1,20 @@
 package vip.mate.team.tool;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
-import vip.mate.decision.api.DecisionRecordingException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.ai.chat.model.ToolContext;
+import org.springframework.ai.support.ToolCallbacks;
+import vip.mate.agent.GraphEventPublisher;
 import vip.mate.agent.context.ChatOrigin;
+import vip.mate.agent.graph.state.ActionExecutionLedger;
 import vip.mate.agent.model.AgentEntity;
 import vip.mate.agent.repository.AgentMapper;
+import vip.mate.decision.api.DecisionRecordingException;
 import vip.mate.team.model.AgentTeamEntity;
 import vip.mate.team.model.TeamRunCreateCommand;
 import vip.mate.team.model.TeamRunEntity;
@@ -20,22 +24,34 @@ import vip.mate.team.model.TeamTaskEntity;
 import vip.mate.team.model.TeamTaskStatus;
 import vip.mate.team.service.TeamDispatchService;
 import vip.mate.team.service.TeamEventChannel;
-import vip.mate.team.service.TeamService;
 import vip.mate.team.service.TeamRunService;
+import vip.mate.team.service.TeamService;
 import vip.mate.team.service.TeamTaskService;
 import vip.mate.tool.builtin.ToolExecutionContext;
+import vip.mate.tool.mcp.runtime.McpToolResultCapture;
 import vip.mate.workspace.conversation.ConversationService;
 import vip.mate.workspace.conversation.model.ConversationEntity;
 import vip.mate.workspace.conversation.model.MessageEntity;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 /**
  * Pins the tool facade's contracts: caller resolution via the conversation,
@@ -110,23 +126,23 @@ class TeamTasksToolTest {
 
     private String invoke(String action, String taskId) {
         return tool.team_tasks(action, taskId, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     @Test void methodCallbackEncodedProgressIsGroundedInActualSuccessfulWrite() throws Exception {
         callerIs(MEMBER_ID);
         when(taskService.getTask(5L)).thenReturn(task(5L, TeamTaskStatus.IN_PROGRESS));
         when(taskService.updateProgress(eq(5L), eq(MEMBER_ID), eq(100), anyString())).thenReturn(true);
-        var capture = new vip.mate.tool.mcp.runtime.McpToolResultCapture();
-        var ctx = capture.attach(new ToolContext(java.util.Map.of()));
+        var capture = new McpToolResultCapture();
+        var ctx = capture.attach(new ToolContext(Map.of()));
         String args = "{\"action\":\"progress\",\"taskId\":\"5\",\"percent\":100,\"step\":\"done\"}";
-        var callback = org.springframework.ai.support.ToolCallbacks.from(tool)[0];
+        var callback = ToolCallbacks.from(tool)[0];
         String result = callback.call(args, ctx);
         assertFalse(capture.isError());
-        var ledger = vip.mate.agent.graph.state.ActionExecutionLedger.fromEvents(List.of(
-                vip.mate.agent.GraphEventPublisher.toolStart("p", "team_tasks", args),
-                vip.mate.agent.GraphEventPublisher.toolComplete("p", "team_tasks", result, !capture.isError())));
-        var facts = new com.fasterxml.jackson.databind.ObjectMapper().readTree(ledger.projectAnswerFacts(3000).text());
+        var ledger = ActionExecutionLedger.fromEvents(List.of(
+                GraphEventPublisher.toolStart("p", "team_tasks", args),
+                GraphEventPublisher.toolComplete("p", "team_tasks", result, !capture.isError())));
+        var facts = new ObjectMapper().readTree(ledger.projectAnswerFacts(3000).text());
         assertEquals(1, facts.path("successfulProgressUpdates").size());
         assertEquals(100, facts.path("successfulProgressUpdates").get(0).path("percent").asInt());
         verify(taskService).updateProgress(5L, MEMBER_ID, 100, "done");
@@ -136,16 +152,16 @@ class TeamTasksToolTest {
         callerIs(MEMBER_ID);
         when(taskService.getTask(5L)).thenReturn(task(5L, TeamTaskStatus.IN_PROGRESS));
         when(taskService.updateProgress(eq(5L), eq(MEMBER_ID), eq(100), anyString())).thenReturn(false);
-        var capture = new vip.mate.tool.mcp.runtime.McpToolResultCapture();
-        var ctx = capture.attach(new ToolContext(java.util.Map.of()));
+        var capture = new McpToolResultCapture();
+        var ctx = capture.attach(new ToolContext(Map.of()));
         String result = tool.team_tasks("progress", "5", null, null, null, null, null, null,
-                null, null, null, null, 100, "done", null, null, null, null, null, null, ctx);
+                null, null, null, null, 100, "done", null, null, null, null, null, null, null, ctx);
         assertTrue(capture.isError());
-        var ledger = vip.mate.agent.graph.state.ActionExecutionLedger.fromEvents(List.of(
-                vip.mate.agent.GraphEventPublisher.toolStart("p", "team_tasks", "{\"action\":\"progress\",\"taskId\":\"5\",\"percent\":100}"),
-                vip.mate.agent.GraphEventPublisher.toolComplete("p", "team_tasks", result, !capture.isError())));
+        var ledger = ActionExecutionLedger.fromEvents(List.of(
+                GraphEventPublisher.toolStart("p", "team_tasks", "{\"action\":\"progress\",\"taskId\":\"5\",\"percent\":100}"),
+                GraphEventPublisher.toolComplete("p", "team_tasks", result, !capture.isError())));
         assertEquals(1, ledger.failedCallCount());
-        var facts = new com.fasterxml.jackson.databind.ObjectMapper().readTree(ledger.projectAnswerFacts(3000).text());
+        var facts = new ObjectMapper().readTree(ledger.projectAnswerFacts(3000).text());
         assertTrue(facts.path("successfulProgressUpdates").isEmpty());
         verify(eventChannel, never()).publishTaskEvent(any(), eq("team_task_progress"), any());
     }
@@ -341,7 +357,7 @@ class TeamTasksToolTest {
         callerIs(MEMBER_ID);
         String out = tool.team_tasks("create", null, "subj", "desc",
                 null, null, null, String.valueOf(MEMBER_ID), null, null, null, null, null, null,
-                null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null);
         assertTrue(out.contains("only the team lead can create"));
         verify(taskService, never()).createTask(any());
     }
@@ -364,9 +380,9 @@ class TeamTasksToolTest {
         callerIs(MEMBER_ID);
 
         String start = tool.team_tasks("start_run", null, null, "Run", "Objective",
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
         String seal = tool.team_tasks("seal_run", null, String.valueOf(RUN_ID), null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
 
         assertTrue(start.contains("only the team lead"));
         assertTrue(seal.contains("only the team lead"));
@@ -383,7 +399,7 @@ class TeamTasksToolTest {
                 .toToolContext();
 
         String output = tool.team_tasks("start_run", null, null, "Research", "Find evidence",
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                 originalTurn);
 
         assertEquals(String.valueOf(RUN_ID), output);
@@ -415,7 +431,7 @@ class TeamTasksToolTest {
 
         String out = tool.team_tasks("create", null, String.valueOf(RUN_ID), null, null,
                 "collect data", "step details", String.valueOf(MEMBER_ID), "11,12", 5,
-                null, null, null, null, null, null, null, null, "Pass checks", "No network", null);
+                null, null, null, null, null, null, null, null, "Pass checks", "No network", null, null);
 
         assertTrue(out.startsWith("✓ Created task #3"));
         assertTrue(out.contains("写手"));
@@ -444,7 +460,7 @@ class TeamTasksToolTest {
 
         tool.team_tasks("create", null, String.valueOf(RUN_ID), null, null, "later step", null,
                 String.valueOf(MEMBER_ID), "50", null, null, null, null, null, null, null,
-                null, null, null, null, null);
+                null, null, null, null, null, null);
 
         verify(dispatchService, never()).requestDispatch(any());
     }
@@ -459,7 +475,7 @@ class TeamTasksToolTest {
 
         tool.team_tasks("create", null, String.valueOf(RUN_ID), null, null, "publish notes", null,
                 String.valueOf(MEMBER_ID), null, null, true, null, null, null, null, null,
-                null, null, null, null, null);
+                null, null, null, null, null, null);
 
         ArgumentCaptor<TeamTaskCreateCommand> captor =
                 ArgumentCaptor.forClass(TeamTaskCreateCommand.class);
@@ -477,7 +493,7 @@ class TeamTasksToolTest {
 
         tool.team_tasks("create", null, String.valueOf(RUN_ID), null, null,
                 "生成报告", "请生成最终 DOCX 文件", String.valueOf(MEMBER_ID), null, null,
-                null, null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null);
 
         ArgumentCaptor<TeamTaskCreateCommand> captor =
                 ArgumentCaptor.forClass(TeamTaskCreateCommand.class);
@@ -492,7 +508,7 @@ class TeamTasksToolTest {
 
         String output = tool.team_tasks("create", null, null, null, null, "subject", "details",
                 String.valueOf(MEMBER_ID), null, null, null, null, null, null, null, null,
-                null, null, null, null, null);
+                null, null, null, null, null, null);
 
         assertTrue(output.contains("runId is required"));
         verify(taskService, never()).createTask(any());
@@ -507,7 +523,7 @@ class TeamTasksToolTest {
 
         String output = tool.team_tasks("create", null, String.valueOf(RUN_ID), null, null,
                 "subject", "details", String.valueOf(MEMBER_ID), null, null, null, null,
-                null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null);
 
         assertTrue(output.contains("runId"));
         verify(taskService, never()).createTask(any());
@@ -522,7 +538,7 @@ class TeamTasksToolTest {
 
         String output = tool.team_tasks("create", null, String.valueOf(RUN_ID), null, null,
                 "subject", "details", String.valueOf(MEMBER_ID), null, null, null, null,
-                null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null);
 
         assertTrue(output.contains("lead conversation"));
         verify(taskService, never()).createTask(any());
@@ -539,7 +555,7 @@ class TeamTasksToolTest {
                 .thenReturn(new TeamRunService.SealResult(running, true));
 
         String output = tool.team_tasks("seal_run", null, String.valueOf(RUN_ID), null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
 
         assertTrue(output.contains("sealed"));
         InOrder order = inOrder(runService, dispatchService);
@@ -558,7 +574,7 @@ class TeamTasksToolTest {
                 .thenReturn(new TeamRunService.SealResult(running, false));
 
         String output = tool.team_tasks("seal_run", null, String.valueOf(RUN_ID), null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
 
         assertTrue(output.contains("already sealed"));
         verify(dispatchService, never()).requestDispatch(any());
@@ -574,7 +590,7 @@ class TeamTasksToolTest {
                 .thenThrow(new IllegalStateException("cannot seal a team run without tasks"));
 
         String output = tool.team_tasks("seal_run", null, String.valueOf(RUN_ID), null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
 
         assertTrue(output.startsWith("Error:"));
         verify(dispatchService, never()).requestDispatch(any());
@@ -606,7 +622,7 @@ class TeamTasksToolTest {
                 .thenReturn(run(TEAM_ID, CONV, TeamRunStatus.PLANNING));
         String out = tool.team_tasks("create", null, String.valueOf(RUN_ID), null, null,
                 "s", null, String.valueOf(MEMBER_ID), null, null, null, null, null, null,
-                null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null);
         assertEquals("Error: assignee is required", out);
     }
 
@@ -619,7 +635,7 @@ class TeamTasksToolTest {
         when(taskService.completeTask(5L, MEMBER_ID, "done"))
                 .thenThrow(new IllegalStateException("wrapper", new DecisionRecordingException()));
         assertThrows(DecisionRecordingException.class, () -> tool.team_tasks("complete", "5", null, null,
-                null, null, null, null, null, null, null, "done", null, null, null, null, null, null, null, null, null));
+                null, null, null, null, null, null, null, "done", null, null, null, null, null, null, null, null, null, null));
     }
 
     @Test
@@ -633,7 +649,7 @@ class TeamTasksToolTest {
         assertTrue(invoke("complete", "5").startsWith("Error: result is required"));
 
         String ok = tool.team_tasks("complete", "5", null, null, null, null, null, null, null,
-                null, null, "done, see report", null, null, null, null, null, null, null, null, null);
+                null, null, "done, see report", null, null, null, null, null, null, null, null, null, null);
         assertTrue(ok.contains("Released 1 dependent task(s)"));
     }
 
@@ -646,7 +662,7 @@ class TeamTasksToolTest {
                 anyString(), eq("blocker"), anyString())).thenReturn(true);
 
         String out = tool.team_tasks("comment", "5", null, null, null, null, null, null, null,
-                null, null, null, null, null, "missing credentials", "blocker", null, null, null, null, null);
+                null, null, null, null, null, "missing credentials", "blocker", null, null, null, null, null, null);
         assertTrue(out.contains("stop working"));
     }
 
@@ -658,7 +674,7 @@ class TeamTasksToolTest {
 
         String out = tool.team_tasks("attach", "5", null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null,
-                "report.docx", "/api/v1/files/generated/abc", null, null, null);
+                "report.docx", "/api/v1/files/generated/abc", null, null, null, null);
 
         assertTrue(out.startsWith("✓ Deliverable attached: report.docx"));
         verify(taskService).addDeliverable(5L, MEMBER_ID, "report.docx",

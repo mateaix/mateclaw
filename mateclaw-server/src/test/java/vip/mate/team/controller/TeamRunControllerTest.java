@@ -13,6 +13,7 @@ import vip.mate.common.result.R;
 import vip.mate.config.JacksonConfig;
 import vip.mate.team.model.TeamRunView;
 import vip.mate.team.service.TeamRunApplicationService;
+import vip.mate.team.service.TeamEventChannel;
 import vip.mate.team.service.TeamRunService;
 import vip.mate.workspace.core.annotation.RequireWorkspaceRole;
 
@@ -45,7 +46,7 @@ class TeamRunControllerTest {
     void setUp() {
         runService = mock(TeamRunService.class);
         applicationService = mock(TeamRunApplicationService.class);
-        controller = new TeamRunController(runService, applicationService);
+        controller = new TeamRunController(runService, applicationService, mock(TeamEventChannel.class));
     }
 
     @Test
@@ -102,6 +103,7 @@ class TeamRunControllerTest {
                 Long.class, boolean.class, String.class, int.class, Long.class);
         assertEndpoint("pageConversationRuns", "viewer", "/conversations/{conversationId}/team-runs/page",
                 String.class, String.class, int.class, Long.class);
+        assertEndpoint("confirmDispatch", "admin", "/team-runs/{runId}/confirm-dispatch", Long.class, Long.class);
         assertEndpoint("cancel", "admin", "/team-runs/{runId}/cancel",
                 Long.class, TeamRunController.CancelRunRequest.class, Long.class);
     }

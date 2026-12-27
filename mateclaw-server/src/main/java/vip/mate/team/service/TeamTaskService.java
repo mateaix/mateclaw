@@ -6,20 +6,22 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
-import vip.mate.decision.api.DecisionTicket;
-import vip.mate.decision.api.DecisionMode;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import vip.mate.decision.api.DecisionMode;
+import vip.mate.decision.api.DecisionTicket;
+import vip.mate.team.event.TeamTasksDelegatedEvent;
 import vip.mate.team.model.AgentTeamEntity;
+import vip.mate.team.model.TeamRunEntity;
+import vip.mate.team.model.TeamRunStatus;
 import vip.mate.team.model.TeamTaskCommentEntity;
 import vip.mate.team.model.TeamTaskCreateCommand;
 import vip.mate.team.model.TeamTaskEntity;
-import vip.mate.team.model.TeamTaskStatus;
-import vip.mate.team.model.TeamRunEntity;
-import vip.mate.team.model.TeamRunStatus;
 import vip.mate.team.model.TeamTaskEventEntity;
+import vip.mate.team.model.TeamTaskStatus;
 import vip.mate.team.repository.TeamTaskCommentMapper;
 import vip.mate.team.repository.TeamTaskEventMapper;
 import vip.mate.team.repository.TeamTaskMapper;
@@ -32,9 +34,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Shared task board service. All status transitions are guarded conditional
@@ -75,6 +79,13 @@ public class TeamTaskService {
     private final TeamService teamService;
     private final TeamRunProjectionScheduler projectionScheduler;
     private final TeamRunService runService;
+
+    private ApplicationEventPublisher eventPublisher;
+
+    @Autowired
+    void setEventPublisher(ApplicationEventPublisher publisher) {
+        this.eventPublisher = publisher;
+    }
 
     private WorkerDecisionAdapter decisionAdapter;
 
@@ -170,11 +181,28 @@ public class TeamTaskService {
         if (team == null || !TeamService.STATUS_ACTIVE.equals(team.getStatus())) {
             throw new IllegalArgumentException("team not found or not active: " + cmd.getTeamId());
         }
+        TeamDispatchPlan plan = null;
         TeamRunEntity run = null;
         if (cmd.getRunId() != null) {
             run = runService.requireRun(cmd.getRunId(), team.getWorkspaceId());
             if (!cmd.getTeamId().equals(run.getTeamId())) {
                 throw new IllegalArgumentException("team task and run must belong to the same team");
+            }
+            plan = TeamDispatchPlan.from(run);
+            if (!plan.subjects().isEmpty()) {
+                String subject = cmd.getSubject() == null ? "" : cmd.getSubject().trim();
+                if (!plan.subjects().contains(subject)) {
+                    throw new IllegalArgumentException("Use an exact planned task title from " + plan.subjects());
+                }
+                cmd.setSubject(subject);
+                TeamTaskEntity existing = runService.tasksForRun(run.getId()).stream()
+                        .filter(task -> subject.equals(task.getSubject())).findFirst().orElse(null);
+                if (existing != null) {
+                    if (!Objects.equals(existing.getAssigneeAgentId(), cmd.getAssigneeAgentId())) {
+                        throw new IllegalArgumentException("Planned task already assigned to another member");
+                    }
+                    return existing;
+                }
             }
             if (!TeamRunStatus.PLANNING.equals(run.getStatus())) {
                 throw new IllegalStateException("team run must be planning to accept tasks: " + cmd.getRunId());
@@ -243,6 +271,11 @@ public class TeamTaskService {
                 "assignee: agent " + assignee);
         log.info("Team {} task #{} created ({}), assignee={} status={}",
                 cmd.getTeamId(), task.getTaskNumber(), task.getId(), assignee, task.getStatus());
+        if (plan != null && plan.question() == null && !plan.subjects().isEmpty()
+                && plan.unassigned(runService.tasksForRun(run.getId())).isEmpty()
+                && runService.sealRunWithResult(run.getId(), team.getWorkspaceId()).transitioned()) {
+            eventPublisher.publishEvent(new TeamTasksDelegatedEvent(team.getId()));
+        }
         projectTask(task);
         return task;
     }
@@ -1067,7 +1100,7 @@ public class TeamTaskService {
         Set<Long> runIds = candidates.stream()
                 .map(TeamTaskEntity::getRunId)
                 .filter(Objects::nonNull)
-                .collect(java.util.stream.Collectors.toSet());
+                .collect(Collectors.toSet());
         Set<Long> planningRunIds = runService.findPlanningRunIds(runIds);
         return candidates.stream()
                 .filter(task -> task.getRunId() == null || !planningRunIds.contains(task.getRunId()))
@@ -1168,8 +1201,8 @@ public class TeamTaskService {
      * the current checkpoint belongs to a later run. Highest priority and
      * newest creation win when historical tests left more than one candidate.
      */
-    public java.util.Optional<TeamTaskEntity> findCheckpointTracker(Long teamId) {
-        return java.util.Optional.ofNullable(taskMapper.selectOne(
+    public Optional<TeamTaskEntity> findCheckpointTracker(Long teamId) {
+        return Optional.ofNullable(taskMapper.selectOne(
                 Wrappers.<TeamTaskEntity>lambdaQuery()
                         .eq(TeamTaskEntity::getTeamId, teamId)
                         .and(candidate -> candidate

@@ -255,6 +255,14 @@ export default {
     },
   },
   teamRuns: {
+    confirmDispatch: '确认派发',
+    actionHint: {
+      dispatch_confirmation: '派发前请确认：{subject}',
+      missing_assignee: '等待分配负责人：{subject}',
+      approval: '请决定是否允许执行：{subject}',
+      review: '请审核成员结果：{subject}',
+      replay_uncertain: '请确认执行结果：{subject}',
+    },
     history: '运行记录',
     refresh: '刷新运行记录',
     loading: '正在加载运行记录…',

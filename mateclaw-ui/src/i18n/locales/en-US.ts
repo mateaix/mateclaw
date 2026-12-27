@@ -255,6 +255,14 @@ export default {
     },
   },
   teamRuns: {
+    confirmDispatch: 'Confirm dispatch',
+    actionHint: {
+      dispatch_confirmation: 'Confirm before dispatch: {subject}',
+      missing_assignee: 'Waiting for an assignee: {subject}',
+      approval: 'Execution needs approval: {subject}',
+      review: 'Review the member’s result: {subject}',
+      replay_uncertain: 'Confirm execution outcome: {subject}',
+    },
     history: 'Run history',
     refresh: 'Refresh runs',
     loading: 'Loading runs…',

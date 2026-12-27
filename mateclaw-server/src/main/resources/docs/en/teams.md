@@ -103,7 +103,7 @@ planning / running / awaiting_review → cancelled
 - **Refresh-safe**: every surface consumes `TeamRunView`, so title, progress, status, summary, and files cannot drift through client-side inference.
 - **Historical compatibility**: 2.0 tasks without `runId` remain readable but are never guessed into an incorrect aggregate.
 
-The run protocol is `start_run → create* → seal_run`: the lead creates a run, creates tasks explicitly under it, and seals it before dispatch. The originating message participates in idempotency, preventing reconnects or duplicate submissions from creating a second copy.
+In team chat the lead lists the planned task titles in `start_run.plannedSubjects` and assigns each title with `create`. The final assignment releases the batch automatically. The progress card lists unassigned tasks and any explicit question that requires an administrator to confirm dispatch. Repeating an assignment returns the original task. The originating message participates in idempotency, preventing reconnects or duplicate submissions from creating a second copy.
 
 ---
 
@@ -132,7 +132,7 @@ blocked (waiting on prerequisites)   stale (lease expired, retryable)
 ## What one collaboration run looks like
 
 1. **You give the lead a goal**: "Competitive analysis: research vendors A and B separately, then merge into one report."
-2. **The lead puts tasks on the board**: call `start_run`, create all three tasks with its `runId`, then call `seal_run` to start dispatch. "Research A" and "research B" run in parallel; "merge report" declares `blockedBy` on both and enters `blocked`.
+2. **The lead puts tasks on the board**: declare all three titles with `start_run` and assign them under its `runId`. The third assignment starts dispatch. "Research A" and "research B" run in parallel; "merge report" declares `blockedBy` on both and enters `blocked`.
 3. **The dispatch engine takes over**: a resident sweep (every 30 s, plus an immediate pass after tool/REST actions) assigns pending tasks to their members — each task gets its own child conversation where the member runs the full agent graph. Each member executes one task at a time; the rest queue.
 4. **Prerequisite results are handed off automatically**: once "research A/B" complete, "merge report" is released and its dispatch envelope **automatically carries the results and deliverable links of both prerequisites** — member C doesn't need the lead to retell what member A did.
 5. **Settled results wake the lead**: completions and failures are announced to the lead in debounced batches; the lead wakes up in a real new turn — reviews results, dispatches follow-ups, or declares the job done.
@@ -151,7 +151,7 @@ The lead (and members) operate the board through the `team_tasks` tool, with rol
 | `output` | any member | Read the latest complete saved worker reply by `taskId`; verifies the task/run/workspace/worker-conversation linkage |
 | `start_run` | lead | Start a delegation batch with an objective; returns its `runId` |
 | `create` | lead | Stage a task in that `runId`: subject, description, assignee, `blockedBy` dependencies, `requireApproval` for a human gate |
-| `seal_run` | lead | Seal the completed task batch and start dispatch |
+| `seal_run` | lead | Start an older batch without planned titles, or check whether a planned batch is ready |
 | `complete` | assignee | Submit the result (approval-gated tasks move to `in_review`) |
 | `progress` | assignee | Report percent and current step (also renews the execution lease and broadcasts to the board) |
 | `comment` | any member | Leave a comment |
