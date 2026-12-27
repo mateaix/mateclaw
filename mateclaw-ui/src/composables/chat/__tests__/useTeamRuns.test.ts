@@ -206,7 +206,8 @@ describe('useTeamRuns', () => {
     scope.stop()
   })
 
-  it('performs a trailing detail refresh when a terminal event arrives in flight', async () => {
+  it.each(['team_run_completed', 'team_task_retried', 'team_task_dispatched'])(
+    'refreshes again when %s arrives during a stale detail read', async event => {
     let onEvent: ((event: TeamBoardEvent) => void) | undefined
     let resolveStale!: (value: { data: TeamRun }) => void
     let resolveTerminal!: (value: { data: TeamRun }) => void
@@ -224,15 +225,16 @@ describe('useTeamRuns', () => {
     await flush()
 
     onEvent!({ event: 'team_run_progress', data: { runId: '10' } })
-    onEvent!({ event: 'team_run_completed', data: { runId: '10', status: 'completed' } })
+    onEvent!({ event, data: { runId: '10' } })
     expect(dependencies.getRun).toHaveBeenCalledTimes(1)
 
     resolveStale({ data: run('10') })
     await flush()
     expect(dependencies.getRun).toHaveBeenCalledTimes(2)
-    resolveTerminal({ data: run('10', 'team-1', 'completed') })
+    const latest = event === 'team_run_completed' ? 'completed' : 'running'
+    resolveTerminal({ data: run('10', 'team-1', latest) })
     await flush()
-    expect(state.runs.value[0].status).toBe('completed')
+    expect(state.runs.value[0].status).toBe(latest)
     scope.stop()
   })
 

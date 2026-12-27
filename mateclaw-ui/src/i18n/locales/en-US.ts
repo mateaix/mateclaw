@@ -265,6 +265,13 @@ export default {
     hireAndAssign: 'Hire and assign',
     assignEmployee: 'Confirm assignment',
     recovery: {
+      progress: 'Recovery progress',
+      action: 'Your action is needed',
+      adminAction: 'Waiting for an administrator',
+      noAction: 'No action needed',
+      retrying: 'Retrying',
+      queued: 'Queued for retry',
+      openChat: 'Return to task conversation',
       title: 'Interrupted member',
       member: 'Member',
       stale: 'No completion report received',

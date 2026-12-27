@@ -6,7 +6,9 @@ import TeamRunCard from '../TeamRunCard.vue'
 import TeamRunDetail from '../TeamRunDetail.vue'
 
 const messages = {
+  teams: { status: { completed: 'Completed', in_review: 'Awaiting review' } },
   teamRuns: {
+    recovery: { noAction: 'No action needed', retrying: 'Retrying', queued: 'Queued for retry', adminAction: 'Waiting for an administrator' },
     status: {
       planning: 'Planning', running: 'Running', awaiting_review: 'Awaiting review', finalizing: 'Finalizing',
       completed: 'Completed', partial: 'Partial', failed: 'Failed', cancelled: 'Cancelled',
@@ -60,6 +62,26 @@ describe('TeamRunCard', () => {
       { id: 'slot', type, severity: 'action', priority: 0, taskId: null, message: 'Board budget', createdAt: null },
     ] })
     expect(mount(TeamRunCard, { run }).textContent).toContain(expected)
+  })
+
+  it.each([
+    ['in_progress', 'Retrying', 'No action needed'],
+    ['pending', 'Queued for retry', 'No action needed'],
+    ['in_review', 'Awaiting review', 'Waiting for an administrator'],
+    ['completed', 'Completed', 'No action needed'],
+  ])('restores member progress from a %s recovery snapshot', (status, label, action) => {
+    const member = { taskId: '1', agentId: '10', subject: 'Budget A', status: 'completed',
+      durationSeconds: null, lastActivityAt: null, resultSummary: null, conversationId: null }
+    const run = sampleRun({ projectionCompleteness: 'summary',
+      contributions: [member, { ...member, taskId: '2', agentId: '11', status, recovered: true }],
+      attentionItems: status === 'in_review' ? [{ id: 'review', type: 'review', severity: 'action',
+        priority: 0, taskId: '2', message: 'Budget B', createdAt: null }] : [],
+    })
+    const host = mount(TeamRunCard, { run, memberNames: new Map([['10', 'Assistant'], ['11', 'Analyst']]) })
+    expect(host.querySelector('[data-recovery-progress] strong')?.textContent).toBe(action)
+    const rows = host.querySelectorAll('[data-recovery-progress] div')
+    expect(rows[0]?.textContent).toBe('AssistantCompleted')
+    expect(rows[1]?.textContent).toBe('Analyst' + label)
   })
 
   it('renders a bounded collapsed delivery preview and canonical counts', () => {

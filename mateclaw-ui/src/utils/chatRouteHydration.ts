@@ -39,6 +39,7 @@ export function resolveConversationAgentSelection(options: {
 
 export function readTeamRunRouteQuery(query: Record<string, unknown>): {
   teamRunId?: string
+  historyRunId?: string
   taskId?: string
   teamId?: string
   leadConversationId?: string
@@ -51,6 +52,7 @@ export function readTeamRunRouteQuery(query: Record<string, unknown>): {
     : undefined
   return {
     ...(teamRunId ? { teamRunId } : {}),
+    ...(typeof query.historyRunId === 'string' && query.historyRunId ? { historyRunId: query.historyRunId } : {}),
     ...(taskId ? { taskId } : {}),
     ...(teamId ? { teamId } : {}),
     ...(leadConversationId ? { leadConversationId } : {}),

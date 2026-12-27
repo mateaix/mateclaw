@@ -265,6 +265,13 @@ export default {
     hireAndAssign: '补建并分配',
     assignEmployee: '确认分配',
     recovery: {
+      progress: '恢复进展',
+      action: '需要你处理',
+      adminAction: '等待管理员处理',
+      noAction: '无需处理',
+      retrying: '重试中',
+      queued: '等待重试',
+      openChat: '回到任务对话',
       title: '成员中断',
       member: '成员',
       stale: '成员未在执行期限内回报',

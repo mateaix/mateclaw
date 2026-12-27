@@ -55,7 +55,7 @@ public record TeamRunView(
 
     public record MemberContribution(Long taskId, Long agentId, String subject, String status,
                                      Long durationSeconds, LocalDateTime lastActivityAt,
-                                     String resultSummary, String conversationId) {
+                                     String resultSummary, String conversationId, boolean recovered) {
     }
 
     public record AttentionItem(String id, String type, String severity, int priority, Long taskId,

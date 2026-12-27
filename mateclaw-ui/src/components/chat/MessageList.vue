@@ -55,6 +55,7 @@
           <div v-if="item.type === 'team-run'" class="team-run-timeline-item">
             <TeamRunCard
               :run="item.run"
+              :member-names="teamMemberNames"
               :expanded="expandedTeamRunId === item.run.id"
               :selected-task-id="selectedTeamTaskId"
               @toggle="$emit('team-run-toggle', item.run.id, $event)"
@@ -188,6 +189,7 @@ interface Props {
   /** 是否正在加载更早消息 */
   loadingOlder?: boolean
   /** Canonical run projections. Omit to preserve the legacy message-only view. */
+  teamMemberNames?: ReadonlyMap<string, string>
   teamRuns?: TeamRun[]
   expandedTeamRunId?: string | null
   selectedTeamTaskId?: string | null

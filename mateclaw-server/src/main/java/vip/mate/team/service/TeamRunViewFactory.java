@@ -170,7 +170,8 @@ final class TeamRunViewFactory {
         return tasks.stream().map(task -> new TeamRunView.MemberContribution(task.getId(),
                 task.getAssigneeAgentId(), task.getSubject(), task.getStatus(),
                 durationSeconds(task.getCreateTime(), task.getUpdateTime()), task.getUpdateTime(),
-                summarize(task.getResult()), task.getConversationId())).toList();
+                summarize(task.getResult()), task.getConversationId(),
+                metadata(task.getMetadata()).getInt("recoveryRevision", 0) > 0)).toList();
     }
 
     private static List<TeamRunView.AttentionItem> attentionItems(TeamRunEntity run,

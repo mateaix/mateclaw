@@ -91,6 +91,10 @@ onMounted(load)
         </button>
         <section v-else class="run-result" aria-live="polite">
           <h4>{{ history.selectedRun.value.title }}</h4>
+          <RouterLink v-if="history.selectedRun.value.leadConversationId" class="history-link"
+            :to="{ path: '/chat', query: { conversationId: history.selectedRun.value.leadConversationId, teamId: team.id, agentId: history.selectedRun.value.leadAgentId, historyRunId: history.selectedRun.value.id } }">
+            {{ t('teamRuns.recovery.openChat') }}
+          </RouterLink>
           <TeamRunStatus :status="history.selectedRun.value.status" />
           <TeamRunProgress :progress="history.selectedRun.value.progress" />
           <TeamRunDeliverySummary :run="history.selectedRun.value" />

@@ -1,5 +1,6 @@
 // Run against a disposable workspace with the board template, three reusable members,
 // an active model, and a login response in MATECLAW_TEST_AUTH. Requires Playwright.
+// Pass --reentry to also reload and reopen the recovered run from task history.
 // Pass --recovery to interrupt one board member and resume from a partial conclusion.
 // Pass --staffing to cover both staffing choices, replay and dispatch confirmation.
 const assert = require('node:assert/strict')
@@ -46,7 +47,7 @@ async function staffFromCard(page, teamId, headers) {
   console.log('Existing employee assigned, vacant role hired, duplicate requests replayed, dispatch confirmed.')
 }
 
-async function recoverFromCard(page, teamId, headers) {
+async function recoverFromCard(page, teamId, headers, reentry) {
   const partial = page.locator('.run-card.is-partial')
   const confirm = page.locator('.run-card:not(:has(.staffing))').getByRole('button', { name: '确认派发', exact: true })
   await partial.or(confirm).first().waitFor({ timeout: 900000 })
@@ -63,13 +64,36 @@ async function recoverFromCard(page, teamId, headers) {
   const failed = before.find(item => item.task.status === 'failed').task
   assert.match(done.result, /100/)
   await row.getByRole('textbox').fill('乙活动的材料费确认为35元。请用此金额加上场地费核算。')
-  await capture(partial, 'board-recovery.png')
+  if (reentry) await partial.locator('[data-recovery-progress]').getByText('需要你处理', { exact: true }).waitFor()
+  await capture(partial, reentry ? 'board-reentry-interrupted.png' : 'board-recovery.png')
   const posted = page.waitForResponse(res => res.url().endsWith('/recover') && res.request().method() === 'POST')
   await row.getByRole('button', { name: '补充并重试' }).click()
   const response = await posted
   assert.equal((await response.json()).code, 200)
   const replay = await page.request.post(response.url(), { headers, data: response.request().postDataJSON() })
   assert.notEqual((await replay.json()).code, 200)
+  if (reentry) {
+    async function verifyRetry() {
+      const progress = page.locator('[data-recovery-progress]')
+      await progress.getByText('无需处理', { exact: true }).waitFor()
+      await progress.locator('div').filter({ hasText: /推理分析师|Reasoning Analyst/i })
+        .getByText(/重试中|等待重试/).waitFor()
+      await progress.locator('div').filter({ hasText: /通用助手|General Assistant/i })
+        .getByText('已完成', { exact: true }).waitFor()
+    }
+    await page.reload()
+    await verifyRetry()
+    await page.goto('/agents?filter=teams')
+    const team = page.locator('article.team-entry').filter({ has: page.locator(`a[href*="teamId=${teamId}"]`) })
+    await team.getByRole('button', { name: '任务记录', exact: true }).click()
+    await team.locator('[data-team-run-row]').click()
+    await team.getByRole('link', { name: '回到任务对话' }).click()
+    await verifyRetry()
+    assert.equal(new URL(page.url()).searchParams.get('historyRunId'), failed.runId)
+    await page.locator('textarea:visible').last().waitFor()
+    await capture(page.locator('.run-card.is-running'), 'board-reentry-progress.png')
+    console.log('Verified completed and retrying members after reload and re-entry.')
+  }
   return async () => {
     const after = await read('')
     const retained = after.find(item => item.task.id === done.id).task
@@ -102,7 +126,8 @@ async function main() {
     const teamId = new URL(page.url()).searchParams.get('teamId')
     assert.ok(teamId, 'Created team ID')
     const input = page.locator('textarea:visible').last()
-    const recovery = process.argv.includes('--recovery')
+    const reentry = process.argv.includes('--reentry')
+    const recovery = reentry || process.argv.includes('--recovery')
     const staffing = process.argv.includes('--staffing')
     const headers = {
       Authorization: 'Bearer ' + auth.token,
@@ -116,7 +141,7 @@ async function main() {
     await input.press('Enter')
     await page.locator('[data-team-run-toggle]').first().waitFor({ timeout: 360000 })
     console.log('Progress visible', await page.locator('[data-team-run-toggle]').first().innerText())
-    const verifyRecovery = recovery ? await recoverFromCard(page, teamId, headers) : null
+    const verifyRecovery = recovery ? await recoverFromCard(page, teamId, headers, reentry) : null
     if (staffing) await staffFromCard(page, teamId, headers)
     await page.locator('.run-card.is-completed [data-team-run-outcome-preview]').waitFor({ timeout: 900000 })
     await page.goto('/agents?filter=teams')
@@ -149,7 +174,7 @@ async function main() {
     assert.equal(await team.locator('[data-team-run-outcome] header span').innerText(), '综合结论')
     if (verifyRecovery) {
       await verifyRecovery()
-      await capture(team, 'board-recovery-history.png')
+      await capture(team, reentry ? 'board-reentry-history.png' : 'board-recovery-history.png')
     }
     if (staffing) await capture(team, 'board-staffing-history.png')
     console.log('Recovered from task history', teamId, conclusion, results)

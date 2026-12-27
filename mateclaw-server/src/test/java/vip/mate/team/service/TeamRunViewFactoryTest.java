@@ -53,6 +53,19 @@ class TeamRunViewFactoryTest {
     }
 
     @Test
+    void recoverySurvivesBothDetailAndSummaryReads() {
+        TeamTaskEntity retry = task(101L, 201L, "{\"recoveryRevision\":1,\"recoveryInformation\":\"additional input\"}");
+        retry.setStatus(TeamTaskStatus.IN_PROGRESS);
+        TeamTaskEntity done = task(102L, 202L, null);
+        for (boolean includeTasks : List.of(false, true)) {
+            TeamRunView view = TeamRunViewFactory.create(run("{}"), TeamRunStatus.RUNNING,
+                    new TeamRunView.Progress(2, 1, 0, 0, 50), List.of(retry, done), includeTasks);
+            assertEquals(List.of(true, false), view.contributions().stream()
+                    .map(TeamRunView.MemberContribution::recovered).toList());
+        }
+    }
+
+    @Test
     void fullAndSummaryOutcomeQualityUseStableTaskStatusEvidence() {
         TeamTaskEntity completed = task(101L, 201L, null);
         completed.setResult("available only in full projection");

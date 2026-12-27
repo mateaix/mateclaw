@@ -1194,7 +1194,7 @@ export interface TeamRunTask {
 export type TeamRunOutcomeQuality = 'synthesized' | 'fallback' | 'partial' | 'pending'
 export type TeamRunLivenessState = 'live' | 'quiet' | 'stalled' | 'terminal'
 export interface TeamRunDeliverable { id: string; name: string; url: string; type: string; sourceTaskIds: string[]; sourceAgentIds: string[]; createdAt: string | null; verificationStatus: string }
-export interface TeamRunContribution { taskId: string; agentId: string; subject: string; status: string; durationSeconds: number | null; lastActivityAt: string | null; resultSummary: string | null; conversationId: string | null }
+export interface TeamRunContribution { recovered?: boolean; taskId: string; agentId: string; subject: string; status: string; durationSeconds: number | null; lastActivityAt: string | null; resultSummary: string | null; conversationId: string | null }
 export interface TeamRunAttentionItem { id: string; type: string; severity: string; priority: number; taskId: string | null; message: string; createdAt: string | null }
 export interface TeamRunLiveness { state: TeamRunLivenessState; lastActivityAt: string | null }
 export interface TeamRunMetrics { durationSeconds: number | null; totalTasks: number; completedTasks: number; failedTasks: number; deliverableCount: number }

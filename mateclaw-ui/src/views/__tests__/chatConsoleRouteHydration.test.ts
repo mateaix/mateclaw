@@ -114,6 +114,13 @@ describe('team run chat route state', () => {
       .toEqual({ conversationId: ordinary })
   })
 
+  it('keeps the selected history run on refresh without opening a worker transcript', () => {
+    const query = { historyRunId: '9007199254741999', conversationId: 'lead' }
+    expect(buildChatRouteQuery({ currentQuery: query, conversationId: 'lead' })).toEqual(query)
+    expect(readLegacyWorkerRouteContext('lead', query)).toBeNull()
+    expect(buildChatRouteQuery({ currentQuery: query, conversationId: 'other' })).toEqual({ conversationId: 'other' })
+  })
+
   it('drops an old run deep link when the selected conversation changes', () => {
     expect(buildChatRouteQuery({
       currentQuery: { conversationId: 'worker-conversation', teamRunId: '10', taskId: '501' },

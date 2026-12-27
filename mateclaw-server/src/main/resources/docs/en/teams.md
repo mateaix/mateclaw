@@ -107,7 +107,7 @@ In team chat the lead lists the planned task titles in `start_run.plannedSubject
 
 Select **Assign** on the chat progress card to see the roles and responsibilities for this run. A workspace administrator can choose a team member, bring in an available workspace employee, or hire someone for the open role. Filling the last role resumes the run. If dispatch requires a separate decision, select **Confirm dispatch** on the card.
 
-If a member fails or times out, the progress card shows the member, task, and reason. A workspace administrator can select **Retry this task** or enter the missing information and select **Resume with information**. The member receives the original assignment with the additional information. Completed contributions remain available alongside the updated conclusion in the team’s task history.
+If a member fails or times out, the progress card shows the member, task, and reason. A workspace administrator can select **Retry this task** or enter the missing information and select **Resume with information**. The member receives the original assignment with the additional information. Completed contributions remain available alongside the updated conclusion in the team’s task history. After a refresh, or when you select **Return to task conversation** in task history, the card shows which members have finished, which assignments are retrying, and whether anyone needs to act.
 
 ---
 
