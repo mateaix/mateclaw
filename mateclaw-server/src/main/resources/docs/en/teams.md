@@ -105,6 +105,8 @@ planning / running / awaiting_review → cancelled
 
 In team chat the lead lists the planned task titles in `start_run.plannedSubjects` and assigns each title with `create`. The final assignment releases the batch automatically. The progress card lists unassigned tasks and any explicit question that requires an administrator to confirm dispatch. Repeating an assignment returns the original task. The originating message participates in idempotency, preventing reconnects or duplicate submissions from creating a second copy.
 
+Select **Assign** on the chat progress card to see the roles and responsibilities for this run. A workspace administrator can choose a team member, bring in an available workspace employee, or hire someone for the open role. Filling the last role resumes the run. If dispatch requires a separate decision, select **Confirm dispatch** on the card.
+
 ---
 
 ## Core concepts

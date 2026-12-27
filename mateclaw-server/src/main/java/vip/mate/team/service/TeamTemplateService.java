@@ -137,7 +137,7 @@ public class TeamTemplateService {
         return teams.updateTeam(team.getId(), workspace, null, null, settings.toString());
     }
 
-    private static String reserveName(String base, Set<String> names) {
+    static String reserveName(String base, Set<String> names) {
         String name = base;
         for (int n = 2; !names.add(name); n++) {
             String suffix = " " + n;

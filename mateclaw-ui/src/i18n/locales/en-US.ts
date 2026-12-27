@@ -255,6 +255,15 @@ export default {
     },
   },
   teamRuns: {
+    viewDivision: 'Team responsibilities',
+    vacant: 'Unassigned',
+    assignSlot: 'Assign · {subject}',
+    selectEmployee: 'Choose an employee',
+    inTeam: 'On this team',
+    availableEmployee: 'Available to join',
+    hireEmployee: 'Hire a {role}',
+    hireAndAssign: 'Hire and assign',
+    assignEmployee: 'Confirm assignment',
     confirmDispatch: 'Confirm dispatch',
     actionHint: {
       dispatch_confirmation: 'Confirm before dispatch: {subject}',

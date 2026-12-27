@@ -3,9 +3,11 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowDown } from '@element-plus/icons-vue'
 import { teamRunApi, type TeamRun, type TeamRunTask } from '@/api'
+import { getActivePinia } from 'pinia'
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore'
 import TeamRunDeliverySummary from './TeamRunDeliverySummary.vue'
 import TeamRunProgress from './TeamRunProgress.vue'
+import TeamRunStaffing from './TeamRunStaffing.vue'
 import TeamRunStatus from './TeamRunStatus.vue'
 import type { TeamRunRoute } from './teamRunPresentation'
 
@@ -28,11 +30,16 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const workspace = getActivePinia() ? useWorkspaceStore() : undefined
+const canStaff = computed(() => workspace?.isAtLeast('admin') === true)
+const gaps = computed(() => props.run.attentionItems?.filter(item => item.type === 'missing_assignee') || [])
+const hints = computed(() => props.run.attentionItems?.filter(item =>
+  ['approval', 'review', 'replay_uncertain'].includes(item.type) || (!canStaff.value && item.type === 'missing_assignee')))
 const confirming = ref(false)
 const confirmFailed = ref(false)
 const confirmedId = ref('')
 const question = computed(() => props.run.attentionItems?.find(item => item.type === 'dispatch_confirmation'))
-const mayConfirm = computed(() => question.value && useWorkspaceStore().isAtLeast('admin'))
+const mayConfirm = computed(() => question.value && canStaff.value)
 async function confirmDispatch() {
   if (confirming.value) return
   confirming.value = true
@@ -87,7 +94,7 @@ function toggle() {
           <span v-if="deliverableCount" data-team-run-deliverable-count>{{ deliverableCount }} {{ t('teamRuns.deliverables') }}</span>
           <span v-if="attentionCount" data-team-run-attention-count>{{ attentionCount }} {{ t('teamRuns.attention') }}</span>
         </span>
-        <span v-for="item in run.attentionItems?.filter(a => ['missing_assignee', 'approval', 'review', 'replay_uncertain'].includes(a.type))" :key="item.id" class="run-card__objective">
+        <span v-for="item in hints" :key="item.id" class="run-card__objective">
           {{ t(`teamRuns.actionHint.${item.type}`, { subject: item.message }) }}
         </span>
         <span v-if="question && confirmedId !== run.id" class="run-card__objective">
@@ -105,6 +112,9 @@ function toggle() {
         <el-icon class="run-card__arrow" :class="{ 'is-expanded': isExpanded }" :size="15"><ArrowDown /></el-icon>
       </span>
     </button>
+    <template v-if="canStaff">
+      <TeamRunStaffing v-for="gap in gaps" :key="run.id + gap.id" :run-id="run.id" :subject="gap.message" />
+    </template>
     <button v-if="mayConfirm && confirmedId !== run.id" type="button" class="btn-secondary" :disabled="confirming" @click="confirmDispatch">
       {{ t('teamRuns.confirmDispatch') }}
     </button>

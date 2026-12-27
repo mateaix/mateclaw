@@ -1228,7 +1228,18 @@ export interface TeamRun {
 
 const TEAM_RUN_READ_TIMEOUT_MS = 15_000
 
+export interface TeamStaffingOptions {
+  division: { subject: string; title: string; duty: string | null; assignee: string | null }[]
+  role: { subject: string; title: string; duty: string }
+  employees: { id: string; name: string; duty: string | null; onTeam: boolean }[]
+  suggestedId: string | null
+}
+
 export const teamRunApi = {
+  staffing: (runId: string, subject: string) =>
+    http.get<TeamStaffingOptions>(`/team-runs/${runId}/staffing`, { params: { subject } }),
+  assign: (runId: string, subject: string, employee: string, requestId: string) =>
+    http.post(`/team-runs/${runId}/staffing`, { subject, employee, requestId }),
   confirmDispatch: (runId: string) => http.post(`/team-runs/${runId}/confirm-dispatch`),
   get: (runId: string) => http.get(`/team-runs/${runId}`, { timeout: TEAM_RUN_READ_TIMEOUT_MS }),
   listByTeamPage: (

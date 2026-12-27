@@ -255,6 +255,15 @@ export default {
     },
   },
   teamRuns: {
+    viewDivision: '查看岗位分工',
+    vacant: '待分配',
+    assignSlot: '分配负责人 · {subject}',
+    selectEmployee: '选择数字员工',
+    inTeam: '本团队',
+    availableEmployee: '可加入',
+    hireEmployee: '补建{role}',
+    hireAndAssign: '补建并分配',
+    assignEmployee: '确认分配',
     confirmDispatch: '确认派发',
     actionHint: {
       dispatch_confirmation: '派发前请确认：{subject}',

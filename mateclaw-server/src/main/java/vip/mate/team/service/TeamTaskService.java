@@ -194,6 +194,9 @@ public class TeamTaskService {
                 if (!plan.subjects().contains(subject)) {
                     throw new IllegalArgumentException("Use an exact planned task title from " + plan.subjects());
                 }
+                if (cmd.getCreatedByAgentId() != null && TeamDispatchPlan.role(run, subject) != null) {
+                    throw new IllegalStateException("The user selects this role on the progress card. Stage other assignments.");
+                }
                 cmd.setSubject(subject);
                 TeamTaskEntity existing = runService.tasksForRun(run.getId()).stream()
                         .filter(task -> subject.equals(task.getSubject())).findFirst().orElse(null);
