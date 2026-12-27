@@ -85,7 +85,7 @@ export function useChatTeam(
           try {
             const settings = JSON.parse(team.value.settings || '{}')
             coordinatorMode.value = settings?.coordinatorMode === true
-            duties = settings?.reviewDuties || {}
+            duties = settings?.teamDuties || settings?.reviewDuties || {}
           } catch {
             coordinatorMode.value = false
           }

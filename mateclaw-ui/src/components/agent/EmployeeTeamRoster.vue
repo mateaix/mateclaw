@@ -6,7 +6,7 @@ import { useTeamRunHistory } from '@/composables/useTeamRunHistory'
 import TeamRunStatus from '@/components/team-run/TeamRunStatus.vue'
 import TeamRunProgress from '@/components/team-run/TeamRunProgress.vue'
 import TeamRunDeliverySummary from '@/components/team-run/TeamRunDeliverySummary.vue'
-import ProposalReviewTemplate from './ProposalReviewTemplate.vue'
+import TeamTemplatePicker from './TeamTemplatePicker.vue'
 import TeamRunsPanel from '@/components/team-run/TeamRunsPanel.vue'
 
 const props = defineProps<{
@@ -59,7 +59,7 @@ onMounted(load)
 </script>
 
 <template>
-  <ProposalReviewTemplate v-if="canCreate" @created="load" />
+  <TeamTemplatePicker v-if="canCreate" @created="load" />
   <p v-if="loading" role="status">{{ t('teamRuns.loading') }}</p>
   <p v-else-if="failed" role="alert">
     {{ t('teams.rosterError') }}

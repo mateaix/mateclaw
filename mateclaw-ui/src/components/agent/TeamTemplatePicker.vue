@@ -2,13 +2,16 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { teamApi, type ReviewTemplateRole } from '@/api'
+import { teamApi, type TeamTemplateEntry, type TeamTemplateRole } from '@/api'
 
 const emit = defineEmits<{ created: [] }>()
 const { t, locale } = useI18n()
 const router = useRouter()
 const open = ref(false)
-const roles = ref<ReviewTemplateRole[]>([])
+const templates = ref<TeamTemplateEntry[]>([])
+const selected = ref('proposal-review')
+const current = computed(() => templates.value.find(item => item.id === selected.value))
+const roles = ref<TeamTemplateRole[]>([])
 const selections = ref<Record<string, string>>({})
 const loading = ref(false)
 const saving = ref(false)
@@ -26,12 +29,18 @@ function newRequestId() {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
 }
 
-async function load(preserve = false) {
+async function load(preserve = false, refreshCatalog = false) {
   const ticket = ++version
   loading.value = true
   if (!preserve) error.value = ''
   try {
-    const { data } = await teamApi.reviewTemplate(locale.value)
+    if (refreshCatalog) {
+      const { data } = await teamApi.teamTemplates(locale.value)
+      if (ticket !== version) return
+      templates.value = data
+      if (!data.some(item => item.id === selected.value)) selected.value = 'proposal-review'
+    }
+    const { data } = await teamApi.templateRoles(selected.value, locale.value)
     if (ticket !== version) return
     roles.value = data
     const next: Record<string, string> = {}
@@ -45,11 +54,18 @@ async function load(preserve = false) {
   } catch {
     if (ticket === version) {
       roles.value = []
-      error.value = t('reviewTemplate.loadError')
+      error.value = t('teamTemplate.loadError')
     }
   } finally {
     if (ticket === version) loading.value = false
   }
+}
+
+function changeTemplate() {
+  roles.value = []
+  selections.value = {}
+  requestId = newRequestId()
+  void load()
 }
 
 function toggle() {
@@ -57,7 +73,7 @@ function toggle() {
   open.value = !open.value
   if (open.value) {
     requestId = newRequestId()
-    void load()
+    void load(false, true)
   } else {
     version++
   }
@@ -69,64 +85,67 @@ async function create() {
   saving.value = true
   error.value = ''
   try {
-    const { data } = await teamApi.createReviewTeam(requestId, { ...selections.value }, locale.value)
+    const { data } = await teamApi.createFromTemplate(selected.value, requestId, { ...selections.value }, locale.value)
     if (ticket !== version) return
     emit('created')
     await router.push({ path: '/chat', query: { teamId: data.id, agentId: data.leadAgentId, action: 'newChat' } })
   } catch (cause) {
     if (ticket !== version) return
-    error.value = cause instanceof Error ? cause.message : t('reviewTemplate.createError')
+    error.value = cause instanceof Error ? cause.message : t('teamTemplate.createError')
     await load(true)
   } finally {
     saving.value = false
   }
 }
 
-watch(locale, () => { if (open.value && !saving.value) void load(true) })
+watch(locale, () => { if (open.value && !saving.value) void load(true, true) })
 onBeforeUnmount(() => version++)
 </script>
 
 <template>
-  <section class="review-template mc-surface-card">
+  <section class="team-template mc-surface-card">
     <header>
-      <div>
-        <small>{{ t('reviewTemplate.label') }}</small>
-        <h3>{{ t('reviewTemplate.name') }}</h3>
-        <p>{{ t('reviewTemplate.description') }}</p>
-      </div>
+      <h3>{{ t('teamTemplate.label') }}</h3>
       <button type="button" :aria-expanded="open" :disabled="saving" @click="toggle">
-        {{ t(open ? 'common.cancel' : 'reviewTemplate.open') }}
+        {{ t(open ? 'common.cancel' : 'teamTemplate.open') }}
       </button>
     </header>
     <form v-if="open" @submit.prevent="create">
+      <label v-if="templates.length">
+        <strong>{{ t('teamTemplate.choose') }}</strong>
+        <select v-model="selected" :disabled="saving" @change="changeTemplate">
+          <option v-for="item in templates" :key="item.id" :value="item.id">{{ item.name }}</option>
+        </select>
+      </label>
+      <p v-if="current?.description">{{ current.description }}</p>
       <p v-if="loading" role="status">{{ t('common.loading') }}</p>
       <p v-if="error" role="alert">{{ error }}
-        <button v-if="!roles.length && !loading" type="button" @click="load()">{{ t('teamRuns.retryLoad') }}</button>
+        <button v-if="!roles.length && !loading" type="button" @click="load(false, true)">{{ t('teamRuns.retryLoad') }}</button>
       </p>
       <label v-for="role in roles" :key="role.key">
         <span><strong>{{ role.title }}</strong><small>{{ role.duty }}</small></span>
         <select v-model="selections[role.key]" :aria-label="role.title" :disabled="loading || saving">
-          <option value="">{{ t('reviewTemplate.select') }}</option>
+          <option value="">{{ t('teamTemplate.select') }}</option>
           <option v-for="item in role.candidates" :key="item.id" :value="item.id"
             :disabled="Object.entries(selections).some(([key, id]) => key !== role.key && id === item.id)">
             {{ item.name }}
           </option>
-          <option value="new">{{ t('reviewTemplate.hire', { role: role.title }) }}</option>
+          <option value="new">{{ t('teamTemplate.hire', { role: role.title }) }}</option>
         </select>
       </label>
       <footer v-if="roles.length">
         <span aria-live="polite">
-          <template v-if="missing.length">{{ t('reviewTemplate.missing', { role: missing.map(item => item.title).join(' / ') }) }}</template>
-          <template v-else-if="hireCount">{{ t('reviewTemplate.newCount', { count: hireCount }) }}</template>
+          <template v-if="missing.length">{{ t('teamTemplate.missing', { role: missing.map(item => item.title).join(' / ') }) }}</template>
+          <template v-else-if="hireCount">{{ t('teamTemplate.newCount', { count: hireCount }) }}</template>
         </span>
-        <button type="submit" :disabled="loading || saving || !!missing.length">{{ t(saving ? 'reviewTemplate.creating' : 'reviewTemplate.create') }}</button>
+        <button type="submit" :disabled="loading || saving || !!missing.length">{{ t(saving ? 'teamTemplate.creating' : 'teamTemplate.create') }}</button>
       </footer>
     </form>
   </section>
 </template>
 
 <style scoped>
-.review-template { padding: 18px 20px; margin-bottom: 16px; }
+.team-template { padding: 18px 20px; margin-bottom: 16px; }
 header, label, footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 h3, p { margin: 2px 0; }
 h3 { font-size: 16px; }

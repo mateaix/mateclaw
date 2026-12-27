@@ -13,6 +13,8 @@ import vip.mate.exception.MateClawException;
 import vip.mate.team.model.AgentTeamEntity;
 import vip.mate.team.model.AgentTeamMemberEntity;
 import vip.mate.team.repository.AgentTeamMemberMapper;
+import vip.mate.team.service.TeamTemplateCatalog.Definition;
+import vip.mate.team.service.TeamTemplateCatalog.Seat;
 import vip.mate.workspace.core.model.WorkspaceEntity;
 import vip.mate.workspace.core.repository.WorkspaceMapper;
 
@@ -28,31 +30,24 @@ import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
-public class ReviewTeamTemplate {
+public class TeamTemplateService {
+    private final TeamTemplateCatalog catalog;
     private final TeamService teams;
     private final AgentService agents;
     private final TeamRosterLifecycleService lifecycle;
     private final AgentTeamMemberMapper members;
     private final WorkspaceMapper workspaces;
 
-    private record Seat(String key, String zh, String en, String dutyZh, String dutyEn, List<String> hints) {}
-    private static final List<Seat> SEATS = List.of(
-            new Seat("lead", "评审主持人", "Review lead", "分派评审，汇总分歧与建议。", "Assign reviews and summarize disagreements and recommendations.",
-                    List.of("主持", "协调", "通用助手", "coordinator", "review lead", "general assistant")),
-            new Seat("delivery", "交付评审员", "Delivery reviewer", "比较交付时间、实施成本与可行性。", "Compare delivery time, implementation cost and feasibility.",
-                    List.of("交付", "项目", "规划", "delivery", "planner", "project manager")),
-            new Seat("risk", "风险评审员", "Risk reviewer", "核查风险、影响范围与回滚条件。", "Assess risk, impact and rollback requirements.",
-                    List.of("风险", "风控", "risk", "reliability")));
-
     public record Candidate(Long id, String name) {}
     public record Role(String key, String title, String duty, List<Candidate> candidates, Long suggestedId) {}
     public record Request(UUID requestId, Map<String, String> assignments) {}
 
-    public List<Role> preview(Long workspace, boolean zh) {
+    public List<Role> preview(Long workspace, String key, boolean zh) {
+        Definition template = catalog.resolve(workspace, key, zh);
         List<AgentEntity> available = available(workspace);
         List<Role> roles = new ArrayList<>();
         Set<Long> suggested = new HashSet<>();
-        for (Seat seat : SEATS) {
+        for (Seat seat : template.seats()) {
             List<AgentEntity> eligible = available.stream().filter(a -> eligible(seat, a)).toList();
             Long suggestion = eligible.stream().filter(a -> !suggested.contains(a.getId()))
                     .filter(a -> {
@@ -60,28 +55,38 @@ public class ReviewTeamTemplate {
                         return seat.hints().stream().anyMatch(text::contains);
                     }).map(AgentEntity::getId).findFirst().orElse(null);
             if (suggestion != null) suggested.add(suggestion);
-            roles.add(new Role(seat.key(), zh ? seat.zh() : seat.en(), zh ? seat.dutyZh() : seat.dutyEn(),
+            roles.add(new Role(seat.key(), seat.title(), seat.duty(),
                     eligible.stream().map(a -> new Candidate(a.getId(), a.getName())).toList(), suggestion));
         }
         return roles;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public AgentTeamEntity apply(Long workspace, Long creator, String username, boolean zh, Request request) {
-        if (request.requestId() == null || request.assignments() == null
-                || !request.assignments().keySet().equals(Set.of("lead", "delivery", "risk"))) {
-            throw new MateClawException(400, "Select an employee for each review role.");
+    public AgentTeamEntity apply(Long workspace, Long creator, String username, String key, boolean zh, Request request) {
+        if (request.requestId() == null || request.assignments() == null) {
+            throw new MateClawException(400, "Select an employee for each role.");
         }
         if (workspaces.selectOne(Wrappers.<WorkspaceEntity>lambdaQuery()
                 .eq(WorkspaceEntity::getId, workspace).last("FOR UPDATE")) == null) {
             throw new MateClawException(404, "Workspace not found.");
         }
-        for (AgentTeamEntity team : teams.listTeams(workspace)) {
+        List<AgentTeamEntity> workspaceTeams = teams.listTeams(workspace);
+        for (AgentTeamEntity team : workspaceTeams) {
+            String original = TeamCoordinatorPolicy.setting(team.getSettings(), "templateId");
+            boolean review = original == null || TeamTemplateCatalog.REVIEW.equals(original);
+            String requestField = review ? "reviewRequestId" : "templateRequestId";
             if (username.equals(team.getCreatedBy()) && request.requestId().toString()
-                    .equals(TeamCoordinatorPolicy.setting(team.getSettings(), "reviewRequestId"))) return team;
+                    .equals(TeamCoordinatorPolicy.setting(team.getSettings(), requestField))) {
+                if (key.equals(original == null ? TeamTemplateCatalog.REVIEW : original)) return team;
+                throw new MateClawException(409, "Request already used for another template.");
+            }
+        }
+        Definition template = catalog.resolve(workspace, key, zh);
+        if (!request.assignments().keySet().equals(template.seats().stream().map(Seat::key).collect(Collectors.toSet()))) {
+            throw new MateClawException(409, "Team roles changed. Check your selections.");
         }
         Map<String, Long> existing = new LinkedHashMap<>();
-        for (Seat seat : SEATS) {
+        for (Seat seat : template.seats()) {
             String value = request.assignments().get(seat.key());
             if ("new".equals(value)) continue;
             try {
@@ -102,12 +107,14 @@ public class ReviewTeamTemplate {
                 .collect(Collectors.toSet());
         ObjectNode settings = JsonNodeFactory.instance.objectNode();
         settings.put("coordinatorMode", true);
-        settings.put("reviewRequestId", request.requestId().toString());
-        ObjectNode duties = settings.putObject("reviewDuties");
+        settings.put("templateId", key);
+        boolean review = TeamTemplateCatalog.REVIEW.equals(key);
+        settings.put(review ? "reviewRequestId" : "templateRequestId", request.requestId().toString());
+        ObjectNode duties = settings.putObject(review ? "reviewDuties" : "teamDuties");
         Map<String, Long> assigned = new LinkedHashMap<>();
-        for (Seat seat : SEATS) {
-            String title = zh ? seat.zh() : seat.en();
-            String duty = zh ? seat.dutyZh() : seat.dutyEn();
+        for (Seat seat : template.seats()) {
+            String title = seat.title();
+            String duty = seat.duty();
             AgentEntity agent;
             if (existing.containsKey(seat.key())) {
                 agent = available.get(existing.get(seat.key()));
@@ -116,9 +123,7 @@ public class ReviewTeamTemplate {
                 }
             } else {
                 agent = new AgentEntity();
-                String name = title;
-                for (int n = 2; !names.add(name); n++) name = title + " " + n;
-                agent.setName(name);
+                agent.setName(reserveName(title, names));
                 agent.setDescription(duty);
                 agent.setWorkspaceId(workspace);
                 agent.setCreatorUserId(creator);
@@ -128,10 +133,27 @@ public class ReviewTeamTemplate {
             assigned.put(seat.key(), agent.getId());
             duties.put(agent.getId().toString(), title + " — " + duty);
         }
-        AgentTeamEntity team = teams.createTeam(workspace, zh ? "方案评审团" : "Proposal review team",
-                zh ? "比较方案的可行性和风险，给出有依据的建议。" : "Compare feasibility and risk, then recommend a proposal.",
-                assigned.get("lead"), List.of(assigned.get("delivery"), assigned.get("risk")), username);
+        List<Long> memberIds = template.seats().stream().filter(seat -> !"lead".equals(seat.key()) && !seat.reviewer())
+                .map(seat -> assigned.get(seat.key())).toList();
+        Set<String> teamNames = workspaceTeams.stream().map(AgentTeamEntity::getName).collect(Collectors.toSet());
+        String teamName = reserveName(template.entry().name(), teamNames);
+        AgentTeamEntity team = teams.createTeam(workspace, teamName, template.entry().description(),
+                assigned.get("lead"), memberIds, username);
+        for (Seat seat : template.seats()) {
+            if (seat.reviewer()) teams.addMember(team.getId(), workspace, assigned.get(seat.key()), "reviewer");
+        }
         return teams.updateTeam(team.getId(), workspace, null, null, settings.toString());
+    }
+
+    private static String reserveName(String base, Set<String> names) {
+        String name = base;
+        for (int n = 2; !names.add(name); n++) {
+            String suffix = " " + n;
+            int end = Math.min(base.length(), 128 - suffix.length());
+            if (end > 0 && Character.isHighSurrogate(base.charAt(end - 1))) end--;
+            name = base.substring(0, end) + suffix;
+        }
+        return name;
     }
 
     private List<AgentEntity> available(Long workspace) {

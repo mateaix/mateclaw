@@ -71,7 +71,7 @@ public class TeamContextBuilder {
                     : String.valueOf(member.getAgentId());
             sb.append("- **").append(name).append("** (agentId: ").append(member.getAgentId())
                     .append(", ").append(member.getRole()).append(')');
-            String duty = TeamCoordinatorPolicy.setting(team.getSettings(), "reviewDuties", member.getAgentId().toString());
+            String duty = duty(team, member.getAgentId());
             if (duty != null) sb.append(" — ").append(duty);
             if (member.getAgentId().equals(agentId)) {
                 sb.append(" — you");
@@ -83,13 +83,13 @@ public class TeamContextBuilder {
         }
 
         sb.append(isLead ? leadPlaybook() : memberPlaybook());
-        if (TeamCoordinatorPolicy.setting(team.getSettings(), "reviewDuties", agentId.toString()) != null) {
+        if (duty(team, agentId) != null) {
             sb.append(isLead
-                    ? "\nFor a proposal review, include the decision criteria and constraints in the run objective. "
-                        + "Give each reviewer the assumptions needed to evaluate their part.\n"
-                    : "\nFor a dispatched review, put the finding and calculation inside the result and evidence fields "
+                    ? "\nWhen delegating, include the decision criteria and constraints in the run objective. "
+                        + "Give each member the assumptions needed to evaluate their part.\n"
+                    : "\nFor a dispatched task, put the finding and calculation inside the result and evidence fields "
                         + "when the dispatch requests JSON. Return that object alone, without code fences or prefatory text. "
-                        + "For a single-step review, answer directly without intermediate commentary.\n");
+                        + "For a single-step task, answer directly without intermediate commentary.\n");
         }
         return sb.toString();
     }
@@ -151,6 +151,11 @@ public class TeamContextBuilder {
         sb.append("Do NOT create a task duplicating any of the above, "
                 + "and do NOT claim in-flight work is finished.");
         return sb.toString();
+    }
+
+    private String duty(AgentTeamEntity team, Long agentId) {
+        String duty = TeamCoordinatorPolicy.setting(team.getSettings(), "teamDuties", agentId.toString());
+        return duty != null ? duty : TeamCoordinatorPolicy.setting(team.getSettings(), "reviewDuties", agentId.toString());
     }
 
     private String agentName(Long agentId) {

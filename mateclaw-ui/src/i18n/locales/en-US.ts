@@ -142,10 +142,9 @@ export default {
     saving: 'Saving team settings…',
     saveFailed: 'Could not update coordinator mode',
   },
-  reviewTemplate: {
-    name: 'Proposal review team',
+  teamTemplate: {
+    choose: 'Choose template',
     label: 'Team template',
-    description: 'Compare feasibility and risk, then recommend a proposal.',
     open: 'Use template',
     select: 'Select an employee',
     hire: 'Hire a {role}',

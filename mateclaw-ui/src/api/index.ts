@@ -1064,7 +1064,9 @@ export interface TeamTaskEvent {
 
 const TEAM_TASK_READ_TIMEOUT_MS = 15_000
 
-export interface ReviewTemplateRole {
+export interface TeamTemplateEntry { id: string; name: string; description?: string }
+
+export interface TeamTemplateRole {
   key: string
   title: string
   duty: string
@@ -1073,11 +1075,14 @@ export interface ReviewTemplateRole {
 }
 
 export const teamApi = {
-  reviewTemplate: (language: string) => http.get<unknown, { data: ReviewTemplateRole[] }>('/teams/templates/proposal-review', {
+  teamTemplates: (language: string) => http.get<unknown, { data: TeamTemplateEntry[] }>('/teams/templates', {
     headers: { 'Accept-Language': language },
   }),
-  createReviewTeam: (requestId: string, assignments: Record<string, string>, language: string) =>
-    http.post<unknown, { data: AgentTeam }>('/teams/templates/proposal-review', { requestId, assignments }, {
+  templateRoles: (key: string, language: string) => http.get<unknown, { data: TeamTemplateRole[] }>(`/teams/templates/${encodeURIComponent(key)}`, {
+    headers: { 'Accept-Language': language },
+  }),
+  createFromTemplate: (key: string, requestId: string, assignments: Record<string, string>, language: string) =>
+    http.post<unknown, { data: AgentTeam }>(`/teams/templates/${encodeURIComponent(key)}`, { requestId, assignments }, {
       headers: { 'Accept-Language': language },
     }),
   list: () => http.get('/teams'),

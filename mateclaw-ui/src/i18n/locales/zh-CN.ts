@@ -142,10 +142,9 @@ export default {
     saving: '正在保存团队设置…',
     saveFailed: '协调员模式更新失败',
   },
-  reviewTemplate: {
-    name: '方案评审团',
+  teamTemplate: {
+    choose: '选择模板',
     label: '团队模板',
-    description: '比较方案的可行性和风险，给出有依据的建议。',
     open: '使用模板',
     select: '选择已有员工',
     hire: '新增一位{role}',
