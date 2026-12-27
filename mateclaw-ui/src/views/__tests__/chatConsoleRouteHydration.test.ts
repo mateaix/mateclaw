@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildChatRouteQuery,
+  createChatConversationId,
   decideConversationResume,
   readLegacyWorkerRouteContext,
   readTeamRunRouteQuery,
@@ -102,6 +103,15 @@ describe('team run chat route state', () => {
       teamId: '20',
       leadConversationId: 'lead',
     })
+  })
+
+  it('restores team identity when reopening a roster conversation from the sidebar', () => {
+    const id = '9007199254740993123'
+    const conversationId = createChatConversationId(id)
+    expect(buildChatRouteQuery({ currentQuery: {}, conversationId })).toEqual({ conversationId, teamId: id })
+    const ordinary = createChatConversationId()
+    expect(buildChatRouteQuery({ currentQuery: { teamId: id, conversationId }, conversationId: ordinary }))
+      .toEqual({ conversationId: ordinary })
   })
 
   it('drops an old run deep link when the selected conversation changes', () => {

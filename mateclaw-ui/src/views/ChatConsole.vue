@@ -48,7 +48,7 @@
             <el-icon><ChatDotRound /></el-icon>
           </button>
           <div class="chat-stage-copy" v-if="currentAgent">
-            <div class="chat-stage-kicker">{{ $t('nav.chat') }}</div>
+            <div class="chat-stage-kicker">{{ $t(chatTeam ? 'teams.roster' : 'nav.chat') }}</div>
             <!--
               Header reads as "who is this employee" — name + tagline.
               The runtime mode (ReAct / Plan-Execute) is technical jargon
@@ -61,7 +61,7 @@
             >
               <span class="agent-badge-icon" :style="{ color: agentIconColor(currentAgent.icon) }"><SkillIcon :value="currentAgent.icon" :size="22" :fallback="'🤖'" /></span>
               <div class="agent-badge-text">
-                <span class="agent-badge-name">{{ currentAgent.name }}</span>
+                <span class="agent-badge-name">{{ chatTeam?.name || currentAgent.name }}</span>
               </div>
               <span
                 class="agent-runtime-badge"
@@ -175,6 +175,12 @@
             </div>
           </div>
         </template>
+        <template v-else-if="chatTeam" #empty>
+          <div class="team-welcome">
+            <h2>{{ chatTeam.name }}</h2>
+            <p>{{ chatTeam.description || t('teams.prompt') }}</p>
+          </div>
+        </template>
       </MessageList>
 
       <!-- Issue #81: non-blocking banner — active provider is unhealthy but the
@@ -252,23 +258,25 @@
         <ContextUsagePanel :usage="contextUsage" />
       </div>
 
-      <TeamChatMembers
-        v-if="chatTeam"
-        :team="chatTeam"
-        :members="chatTeamMembers"
-        :coordinator-mode="chatTeamCoordinator"
-        :disabled="blockingPrompt || !currentAgent || workerConversationReadOnly"
-        @mention="chatInputRef?.insertMemberMention($event)"
-      />
+      <details v-if="chatTeam" :key="chatTeam.id" class="team-members-disclosure">
+        <summary>{{ t('chatTeam.members') }}</summary>
+        <TeamChatMembers
+          :team="chatTeam"
+          :members="chatTeamMembers"
+          :coordinator-mode="chatTeamCoordinator"
+          :disabled="blockingPrompt || !currentAgent || workerConversationReadOnly"
+          @mention="chatInputRef?.insertMemberMention($event)"
+        />
+      </details>
       <!-- 使用组件化的 ChatInput -->
       <ChatInput
         ref="chatInputRef"
         v-model="inputText"
         :member-candidates="chatTeamMembers"
         :loading="isGenerating && !hasPendingApproval"
-        :disabled="blockingPrompt || !currentAgent || workerConversationReadOnly"
+        :disabled="blockingPrompt || !currentAgent || workerConversationReadOnly || teamEntryUnavailable"
         :skills-enabled="!!currentAgent && !currentAgent.skillsDisabled"
-        :placeholder="$t('chat.messagePlaceholder')"
+        :placeholder="teamEntryUnavailable ? t('teams.unavailable') : t(chatTeam ? 'teams.prompt' : 'chat.messagePlaceholder')"
         :hint="currentRuntimeModel"
         :attachments="pendingAttachments"
         :uploading="uploadingAttachment"
@@ -344,6 +352,7 @@ import { reconstructErrorInfo } from '@/types/chatError'
 import { reconcileMessages, extractMessages } from '@/utils/messageReconcile'
 import {
   buildChatRouteQuery,
+  createChatConversationId,
   decideConversationResume,
   readLegacyWorkerRouteContext,
   readTeamRunRouteQuery,
@@ -913,12 +922,6 @@ const metadataWorkerRunId = computed(() => {
   return undefined
 })
 const linkedTeamRunId = computed(() => teamRunRouteQuery.value.teamRunId ?? metadataWorkerRunId.value)
-const {
-  runs: teamRuns,
-  nextCursor: teamRunsNextCursor,
-  loadingMore: teamRunsLoadingMore,
-  loadMore: loadMoreTeamRuns,
-} = useTeamRuns(currentConversationId, { linkedRunId: linkedTeamRunId })
 const currentConversationKind = computed(() => conversations.value
   .find(conversation => conversation.conversationId === currentConversationId.value)?.conversationKind)
 const workerRouteHint = computed(() => Boolean(
@@ -1211,7 +1214,7 @@ function applyPendingRouteAction() {
   const action = pendingRouteAction
   pendingRouteAction = ''
   if (action === 'newChat') {
-    newConversation()
+    newConversation(typeof route.query.teamId === 'string' ? route.query.teamId : undefined)
     nextTick(() => chatInputRef.value?.focus?.())
   }
 }
@@ -1461,6 +1464,7 @@ onActivated(async () => {
 })
 
 watch(() => route.query, () => {
+  if (route.path !== '/chat') return
   // If a fresh action arrives (e.g. user re-fires Alt+K via the URL while
   // the view is already alive), pick it up immediately.
   captureRouteAction()
@@ -1469,7 +1473,7 @@ watch(() => route.query, () => {
 })
 
 watch([selectedAgentId, currentConversationId], () => {
-  syncRouteState()
+  if (route.path === '/chat') syncRouteState()
 })
 
 // Load the active goal whenever the user switches conversation. The
@@ -1478,7 +1482,17 @@ watch([selectedAgentId, currentConversationId], () => {
 const goalStore = useGoalStore()
 const workspaceStore = useWorkspaceStore()
 const currentWorkspaceId = computed(() => workspaceStore.currentWorkspaceId ?? '1')
-const { team: chatTeam, members: chatTeamMembers, coordinatorMode: chatTeamCoordinator } = useChatTeam(selectedAgentId, currentWorkspaceId, computed(() => workerConversationReadOnly.value || !!workerRunContext.value))
+const requestedTeamId = computed(() => route.path === '/chat' && !teamRunRouteQuery.value.taskId
+  ? teamRunRouteQuery.value.teamId : undefined)
+const { team: chatTeam, members: chatTeamMembers, coordinatorMode: chatTeamCoordinator } = useChatTeam(selectedAgentId, currentWorkspaceId, computed(() => workerConversationReadOnly.value || !!workerRunContext.value), requestedTeamId)
+const teamEntryUnavailable = computed(() => !!requestedTeamId.value
+  && (chatTeam.value?.id !== requestedTeamId.value || chatTeam.value?.status !== 'active'))
+const {
+  runs: teamRuns,
+  nextCursor: teamRunsNextCursor,
+  loadingMore: teamRunsLoadingMore,
+  loadMore: loadMoreTeamRuns,
+} = useTeamRuns(currentConversationId, { linkedRunId: linkedTeamRunId, teamId: () => chatTeam.value?.id })
 const canConfigureModels = computed(() => workspaceStore.isGlobalAdmin)
 const modelSelectorEmptyHint = computed(() => canConfigureModels.value
   ? undefined
@@ -1994,11 +2008,11 @@ async function selectConversation(conv: Conversation, routeAgentId = '') {
   }
 }
 
-function newConversation() {
+function newConversation(teamId?: string) {
   // Creating a new chat is just local navigation. Keep any previous backend
   // run alive so the user can return and reconnect to it later.
   resetForNewConversation()
-  currentConversationId.value = `conv_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  currentConversationId.value = createChatConversationId(teamId)
   messages.value = []
   // A fresh conversation defers to the selected agent's model (then the global
   // default) until the user explicitly picks one.
@@ -2098,7 +2112,7 @@ async function handleSendMessage(content: string, pendingApprovalId?: string) {
   if ((!content && pendingAttachments.value.length === 0)
       || !selectedAgentId.value
       || blockingPrompt.value
-      || workerConversationReadOnly.value) return
+      || workerConversationReadOnly.value || teamEntryUnavailable.value) return
   // 不再阻止运行中发送 — useChat 会自动走 interrupt/queue 路径
 
   // 拦截 /approve 和 /deny 命令 —— 通过 SSE 流发送（和普通消息相同通道）
@@ -2261,7 +2275,7 @@ const showSales = computed(() => import.meta.env.VITE_SALES_WORKBENCH !== 'false
   && !!activeModels.value?.activeLlm?.model
   && isEphemeralConversation(currentConversationId.value)
   && allowSales(blockingPrompt.value || workerConversationReadOnly.value || workerRouteHint.value
-    || !!chatTeamCoordinator.value || !!workerRunContext.value,
+    || !!chatTeam.value || !!teamRunRouteQuery.value.teamId || !!workerRunContext.value,
     isGenerating.value || uploadingAttachment.value, inputText.value, pendingAttachments.value.length))
 
 function stageSales(id: string, draft: string, created?: Agent) {
@@ -2598,6 +2612,11 @@ function handleCodeCopy(e: MouseEvent) {
 </script>
 
 <style scoped>
+.team-members-disclosure { margin: 0 16px; font-size: 13px; color: var(--mc-text-secondary); }
+.team-members-disclosure summary { cursor: pointer; padding: 6px 0; }
+.team-welcome { text-align: center; padding: 24px; }
+.team-welcome h2 { font-size: 22px; }
+.team-welcome p { color: var(--mc-text-secondary); }
 .ctx-usage-row {
   display: flex;
   justify-content: flex-end;

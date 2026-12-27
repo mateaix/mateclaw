@@ -63,9 +63,10 @@ function toggle() {
         <span class="run-card__objective">{{ run.objective }}</span>
         <span v-if="outcomePreview" data-team-run-outcome-preview class="run-card__outcome">{{ outcomePreview }}</span>
         <span class="run-card__facts">
-          <span v-if="run.outcomeQuality" data-team-run-outcome-quality>{{ t(`teamRuns.quality.${run.outcomeQuality}`) }}</span>
-          <span data-team-run-deliverable-count>{{ deliverableCount }} {{ t('teamRuns.deliverables') }}</span>
-          <span data-team-run-attention-count>{{ attentionCount }} {{ t('teamRuns.attention') }}</span>
+          <span v-if="run.progress.total">{{ t('teamRuns.progress', { done: run.progress.done, total: run.progress.total }) }}</span>
+          <span v-if="run.outcomeQuality && run.outcomeQuality !== 'pending'" data-team-run-outcome-quality>{{ t(`teamRuns.quality.${run.outcomeQuality}`) }}</span>
+          <span v-if="deliverableCount" data-team-run-deliverable-count>{{ deliverableCount }} {{ t('teamRuns.deliverables') }}</span>
+          <span v-if="attentionCount" data-team-run-attention-count>{{ attentionCount }} {{ t('teamRuns.attention') }}</span>
         </span>
         <TeamRunStatus
           :status="run.status"

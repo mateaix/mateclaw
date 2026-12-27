@@ -1,0 +1,125 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { teamApi, type TeamVO, type TeamRun } from '@/api'
+import { useTeamRunHistory } from '@/composables/useTeamRunHistory'
+import TeamRunStatus from '@/components/team-run/TeamRunStatus.vue'
+import TeamRunProgress from '@/components/team-run/TeamRunProgress.vue'
+import TeamRunDeliverySummary from '@/components/team-run/TeamRunDeliverySummary.vue'
+import TeamRunsPanel from '@/components/team-run/TeamRunsPanel.vue'
+
+const props = defineProps<{
+  agents: { id: string | number; name?: string; enabled?: boolean | null }[]
+  search: string
+}>()
+const { t } = useI18n()
+const teams = ref<TeamVO[]>([])
+const loading = ref(true)
+const failed = ref(false)
+const history = useTeamRunHistory()
+const expanded = ref('')
+const names = computed(() => new Map(props.agents.map(agent => [String(agent.id), agent.name])))
+const available = computed(() => new Set(props.agents.filter(agent => agent.enabled).map(agent => String(agent.id))))
+const matches = computed(() => {
+  const term = props.search.trim().toLocaleLowerCase()
+  return teams.value.filter(({ team }) => [team.name, team.description].some(text => text?.toLocaleLowerCase().includes(term)))
+})
+
+async function load() {
+  loading.value = true
+  failed.value = false
+  try {
+    teams.value = (await teamApi.list()).data
+  } catch {
+    failed.value = true
+  } finally {
+    loading.value = false
+  }
+}
+
+function toggleHistory(id: string) {
+  if (expanded.value === id) {
+    expanded.value = ''
+    history.close()
+  } else {
+    expanded.value = id
+    history.select(null)
+    void history.open(id)
+  }
+}
+
+function openRun(run: TeamRun) {
+  history.select(run.id)
+  void history.ensureSelectedRunDetail(run.id, null)
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <p v-if="loading" role="status">{{ t('teamRuns.loading') }}</p>
+  <p v-else-if="failed" role="alert">
+    {{ t('teams.rosterError') }}
+    <button class="btn-secondary" @click="load">{{ t('teamRuns.retryLoad') }}</button>
+  </p>
+  <p v-else-if="!matches.length" role="status">{{ t('teams.noMatches') }}</p>
+  <div v-else class="teams-grid">
+    <article v-for="{ team } in matches" :key="team.id" class="team-entry mc-surface-card" :class="{ expanded: expanded === team.id }">
+      <h3>{{ team.name }}</h3>
+      <p v-if="team.description">{{ team.description }}</p>
+      <div class="actions">
+        <RouterLink v-if="team.status === 'active' && available.has(team.leadAgentId)" class="btn-primary"
+          :to="{ path: '/chat', query: { teamId: team.id, agentId: team.leadAgentId, action: 'newChat' } }">
+          {{ t('teams.startTask') }}
+        </RouterLink>
+        <span v-else>{{ t(team.status === 'active' ? 'teams.chatUnavailable' : 'teams.paused') }}</span>
+        <button class="history-link" :aria-expanded="expanded === team.id" @click="toggleHistory(team.id)">
+          {{ t('teams.taskHistory') }}
+        </button>
+      </div>
+      <TeamRunsPanel v-if="expanded === team.id && !history.selectedRun.value" :runs="history.runs.value" :error="history.error.value" :selected-run-id="history.selectedRunId.value"
+        :loading="history.loading.value" :has-more="!!history.nextCursor.value" :loading-more="history.loadingMore.value"
+        @refresh="history.refresh" @load-more="history.loadMore" @select-run="openRun" />
+      <template v-if="expanded === team.id && history.selectedRun.value">
+        <button class="history-link back-link" @click="history.select(null)">← {{ t('teams.taskHistory') }}</button>
+        <p v-if="history.detailLoading.value" role="status">{{ t('teamRuns.loading') }}</p>
+        <button v-else-if="history.detailError.value" class="history-link" @click="openRun(history.selectedRun.value)">
+          {{ t('teamRuns.retryLoad') }}
+        </button>
+        <section v-else class="run-result" aria-live="polite">
+          <h4>{{ history.selectedRun.value.title }}</h4>
+          <TeamRunStatus :status="history.selectedRun.value.status" />
+          <TeamRunProgress :progress="history.selectedRun.value.progress" />
+          <TeamRunDeliverySummary :run="history.selectedRun.value" />
+          <details v-if="history.selectedRun.value.contributions?.length">
+            <summary>{{ t('teamRuns.contributions') }}</summary>
+            <div v-for="item in history.selectedRun.value.contributions" :key="item.taskId">
+              <strong>{{ names.get(item.agentId) || item.subject }}</strong>
+              <p>{{ item.resultSummary || item.subject }}</p>
+            </div>
+          </details>
+        </section>
+      </template>
+    </article>
+  </div>
+</template>
+
+<style scoped>
+.teams-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); align-items: start; gap: 16px; }
+.team-entry { display: grid; gap: 12px; padding: 20px; min-width: 0; }
+.team-entry.expanded { grid-column: 1 / -1; }
+.run-result { max-width: 80ch; }
+.run-result h4 { margin: 6px 0; }
+.run-result details { font-size: 13px; }
+.run-result summary { padding: 8px 0; cursor: pointer; }
+.run-result details div { margin-block: 8px; }
+.team-entry h3, .team-entry p { margin: 0; overflow-wrap: anywhere; }
+.team-entry h3 { font-size: 16px; }
+.team-entry p, .actions { font-size: 13px; color: var(--mc-text-secondary); }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.actions a { text-decoration: none; padding: 8px 16px; border-radius: 999px; border: 1px solid var(--mc-border); background: var(--mc-bg-sunken); color: var(--mc-text-primary); font-weight: 600; }
+.actions a:hover { border-color: var(--mc-primary); color: var(--mc-primary); }
+.history-link { background: none; border: 0; color: inherit; cursor: pointer; padding: 8px 0; }
+.back-link { justify-self: start; }
+.history-link:hover { text-decoration: underline; }
+</style>

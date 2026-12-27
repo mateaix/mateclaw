@@ -39,7 +39,7 @@ const router = createRouter({
           path: 'agents',
           name: 'Agents',
           component: () => import('@/views/Agents.vue'),
-          meta: { title: 'Agents', requiredCapability: 'manage:agents' },
+          meta: { title: 'Agents', requiredCapability: 'chat' },
         },
         {
           path: 'agents/create',
