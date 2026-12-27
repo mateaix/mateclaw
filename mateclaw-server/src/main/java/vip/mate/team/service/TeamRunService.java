@@ -454,6 +454,25 @@ public class TeamRunService {
         return title.length() <= MAX_TITLE_LENGTH ? title : title.substring(0, MAX_TITLE_LENGTH);
     }
 
+    /** Invalidate any partial conclusion in the same transaction as the task retry. */
+    boolean resumeForRecovery(Long runId) {
+        TeamRunEntity run = runMapper.selectOne(Wrappers.<TeamRunEntity>lambdaQuery()
+                .eq(TeamRunEntity::getId, runId).last("FOR UPDATE"));
+        if (run == null || TeamRunStatus.CANCELLED.equals(run.getStatus())
+                || TeamRunStatus.COMPLETED.equals(run.getStatus()) || TeamRunStatus.PLANNING.equals(run.getStatus())) return false;
+        JSONObject metadata = metadata(run.getMetadata());
+        metadata.remove("projectedOutcome");
+        metadata.remove("summaryQuality");
+        metadata.remove("summaryFailureReason");
+        metadata.set("summaryEvidenceRevision", metadata.getLong("summaryEvidenceRevision", 0L) + 1);
+        return runMapper.update(null, Wrappers.<TeamRunEntity>lambdaUpdate()
+                .eq(TeamRunEntity::getId, runId)
+                .set(TeamRunEntity::getStatus, TeamRunStatus.RUNNING)
+                .set(TeamRunEntity::getMetadata, metadata.toString())
+                .set(TeamRunEntity::getFinalSummary, null)
+                .set(TeamRunEntity::getCompletedAt, null)) == 1;
+    }
+
     private JSONObject metadata(String value) {
         if (value == null || value.isBlank()) {
             return new JSONObject();

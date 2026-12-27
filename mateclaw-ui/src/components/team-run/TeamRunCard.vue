@@ -7,6 +7,7 @@ import { getActivePinia } from 'pinia'
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore'
 import TeamRunDeliverySummary from './TeamRunDeliverySummary.vue'
 import TeamRunProgress from './TeamRunProgress.vue'
+import TeamRunRecovery from './TeamRunRecovery.vue'
 import TeamRunStaffing from './TeamRunStaffing.vue'
 import TeamRunStatus from './TeamRunStatus.vue'
 import type { TeamRunRoute } from './teamRunPresentation'
@@ -35,6 +36,7 @@ const canStaff = computed(() => workspace?.isAtLeast('admin') === true)
 const gaps = computed(() => props.run.attentionItems?.filter(item => item.type === 'missing_assignee') || [])
 const hints = computed(() => props.run.attentionItems?.filter(item =>
   ['approval', 'review', 'replay_uncertain'].includes(item.type) || (!canStaff.value && item.type === 'missing_assignee')))
+const interrupted = computed(() => (props.run.tasks || []).filter(task => ['failed', 'stale'].includes(task.status)))
 const confirming = ref(false)
 const confirmFailed = ref(false)
 const confirmedId = ref('')
@@ -112,6 +114,8 @@ function toggle() {
         <el-icon class="run-card__arrow" :class="{ 'is-expanded': isExpanded }" :size="15"><ArrowDown /></el-icon>
       </span>
     </button>
+    <TeamRunRecovery v-for="task in interrupted" :key="[run.id, task.id, task.status, task.updateTime].join('/')"
+      :task="task" :can-recover="canStaff && !['completed', 'cancelled', 'planning'].includes(run.status)" />
     <template v-if="canStaff">
       <TeamRunStaffing v-for="gap in gaps" :key="run.id + gap.id" :run-id="run.id" :subject="gap.message" />
     </template>

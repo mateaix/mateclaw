@@ -1140,6 +1140,8 @@ export const teamApi = {
     http.post(`/teams/${id}/tasks/${taskId}/worker/feedback`, { message }),
   rejectTask: (id: string, taskId: string, reason?: string) =>
     http.post(`/teams/${id}/tasks/${taskId}/reject`, { reason }),
+  recoverTask: (teamId: string, taskId: string, runId: string, revision: number, information: string) =>
+    http.post(`/teams/${teamId}/tasks/${taskId}/recover`, { runId, revision, information }),
   retryTask: (id: string, taskId: string) => http.post(`/teams/${id}/tasks/${taskId}/retry`),
   cancelTask: (id: string, taskId: string, reason?: string) =>
     http.post(`/teams/${id}/tasks/${taskId}/cancel`, { reason }),

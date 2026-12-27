@@ -264,6 +264,17 @@ export default {
     hireEmployee: 'Hire a {role}',
     hireAndAssign: 'Hire and assign',
     assignEmployee: 'Confirm assignment',
+    recovery: {
+      title: 'Interrupted member',
+      member: 'Member',
+      stale: 'No completion report received',
+      failed: 'Execution failed',
+      input: 'Additional information (optional)',
+      retry: 'Retry this task',
+      resume: 'Resume with information',
+      sent: 'Recovery requested',
+      reload: 'Reload task',
+    },
     confirmDispatch: 'Confirm dispatch',
     actionHint: {
       dispatch_confirmation: 'Confirm before dispatch: {subject}',

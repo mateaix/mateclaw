@@ -264,6 +264,17 @@ export default {
     hireEmployee: '补建{role}',
     hireAndAssign: '补建并分配',
     assignEmployee: '确认分配',
+    recovery: {
+      title: '成员中断',
+      member: '成员',
+      stale: '成员未在执行期限内回报',
+      failed: '任务执行失败',
+      input: '补充信息（选填）',
+      retry: '仅重试此任务',
+      resume: '补充并重试',
+      sent: '已请求恢复',
+      reload: '重新加载任务',
+    },
     confirmDispatch: '确认派发',
     actionHint: {
       dispatch_confirmation: '派发前请确认：{subject}',

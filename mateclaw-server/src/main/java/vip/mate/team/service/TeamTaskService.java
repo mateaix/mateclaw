@@ -460,16 +460,27 @@ public class TeamTaskService {
     /** Human-requested retry only: explicitly grants a fresh dispatch budget. */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public boolean retryTask(Long taskId) {
-        return retryTask(taskId, true);
+        return retryTask(taskId, true, null);
     }
 
     /** Lead retries share the original task's budget and retain failure feedback. */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public boolean retryTaskFromLead(Long taskId) {
-        return retryTask(taskId, false);
+        return retryTask(taskId, false, null);
     }
 
-    private boolean retryTask(Long taskId, boolean resetBudget) {
+    public record Recovery(Long runId, Integer revision, String information) {}
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public boolean recoverTask(Long taskId, Recovery recovery) {
+        if (recovery.runId() == null || recovery.revision() == null || recovery.revision() < 0
+                || (recovery.information() != null && recovery.information().length() > 2000)) {
+            throw new IllegalArgumentException("Invalid recovery request");
+        }
+        return retryTask(taskId, true, recovery);
+    }
+
+    private boolean retryTask(Long taskId, boolean resetBudget, Recovery recovery) {
         // Serialize retries for this task before validating its current roster.
         // READ_COMMITTED ensures validation stays fresh after the team-lock wait;
         // historical failed tasks must not resurrect work for removed members.
@@ -488,6 +499,21 @@ public class TeamTaskService {
                 .set(TeamTaskEntity::getStatus, TeamTaskStatus.PENDING)
                 .set(TeamTaskEntity::getOwnerAgentId, null)
                 .set(TeamTaskEntity::getLockExpiresAt, null);
+        if (recovery != null) {
+            JSONObject metadata = parseMetadata(task.getMetadata());
+            if (!Objects.equals(task.getRunId(), recovery.runId())
+                    || !recovery.revision().equals(metadata.getInt("recoveryRevision", 0))) return false;
+            if (!runService.resumeForRecovery(task.getRunId())) return false;
+            metadata.set("recoveryRevision", recovery.revision() + 1);
+            if (recovery.information() != null && !recovery.information().isBlank()) {
+                String previous = metadata.getStr("recoveryInformation", "");
+                String information = (previous + "\n" + recovery.information().strip()).strip();
+                metadata.set("recoveryInformation", information.substring(Math.max(0, information.length() - 6000)));
+            }
+            update.set(TeamTaskEntity::getMetadata, metadata.toString())
+                    .set(TeamTaskEntity::getProgressStep, null)
+                    .set(TeamTaskEntity::getProgressPercent, 0);
+        }
         if (resetBudget) {
             update.set(TeamTaskEntity::getReason, null).set(TeamTaskEntity::getDispatchCount, 0);
         } else {

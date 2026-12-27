@@ -468,6 +468,27 @@ class TeamTaskServiceTest {
     }
 
     @Test
+    void recoveryRejectsAnOldCardAndPreservesPriorInputOnRetry() {
+        TeamTaskEntity failed = runTask(5L, TeamTaskStatus.STALE);
+        failed.setAssigneeAgentId(MEMBER_ID);
+        failed.setMetadata("{\"recoveryRevision\":1,\"recoveryInformation\":\"Venue: 45\"}");
+        when(taskMapper.selectOne(any())).thenReturn(failed);
+        assertFalse(service.recoverTask(5L, new TeamTaskService.Recovery(RUN_ID, 0, "stale input")));
+        assertFalse(service.recoverTask(5L, new TeamTaskService.Recovery(RUN_ID + 1, 1, "")));
+        verify(runService, never()).resumeForRecovery(any());
+
+        when(runService.resumeForRecovery(RUN_ID)).thenReturn(true);
+        when(taskMapper.update(isNull(), any())).thenReturn(1);
+        assertTrue(service.recoverTask(5L, new TeamTaskService.Recovery(RUN_ID, 1, "")));
+        ArgumentCaptor<LambdaUpdateWrapper<TeamTaskEntity>> update = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(taskMapper).update(isNull(), update.capture());
+        var values = update.getValue().getParamNameValuePairs().values();
+        assertTrue(values.stream().anyMatch(value -> String.valueOf(value).contains("Venue: 45")
+                && String.valueOf(value).contains("\"recoveryRevision\":2")));
+        verify(projectionScheduler).scheduleTask(5L);
+    }
+
+    @Test
     @DisplayName("claim does not query the task after a successful mutation")
     void claimDoesNotQueryTaskAfterMutation() {
         when(taskMapper.update(isNull(), any())).thenReturn(1);

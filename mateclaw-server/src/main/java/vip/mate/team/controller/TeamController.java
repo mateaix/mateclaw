@@ -311,6 +311,21 @@ public class TeamController {
         });
     }
 
+    @PostMapping("/{id}/tasks/{taskId}/recover")
+    @RequireWorkspaceRole("admin")
+    public R<TaskVO> recover(@PathVariable Long id, @PathVariable Long taskId,
+                             @RequestBody TeamTaskService.Recovery recovery, Principal principal) {
+        return guarded(() -> {
+            requireTeam(id);
+            requireTask(id, taskId);
+            if (!taskService.recoverTask(taskId, recovery)) return R.fail("Task is no longer available for recovery");
+            recordUserEvent(id, taskId, TeamTaskEventEntity.RETRIED, principal, recovery.information());
+            publishBoardEvent(taskId, "team_task_retried");
+            dispatchService.requestDispatch(id);
+            return R.ok(toTaskVO(taskService.getTask(taskId)));
+        });
+    }
+
     @Operation(summary = "取消任务")
     @PostMapping("/{id}/tasks/{taskId}/cancel")
     @RequireWorkspaceRole("admin")
