@@ -16,6 +16,29 @@ async function capture(locator, filename) {
   if (dir) await locator.screenshot({ path: path.join(dir, filename) })
 }
 
+function assertDispatchTimeline(events, expected, taskId) {
+  const lifecycle = ['dispatched', 'failed', 'stale', 'retried', 'completed', 'cancelled']
+  const actual = events.filter(event => lifecycle.includes(event.eventType))
+    .map(event => event.eventType === 'retried' ? `retried:${event.actorType}` : event.eventType)
+  assert.deepEqual(actual, expected, `Task ${taskId}: ${actual.join(' -> ')}`)
+}
+
+async function checkStaffingLayout(tab, team, form) {
+  const select = await form.getByRole('combobox').boundingBox()
+  const submit = await form.getByRole('button', { name: '补建并分配' }).boundingBox()
+  assert.ok(select && submit && submit.x >= select.x + select.width)
+  assert.ok(Math.abs(select.y + select.height / 2 - submit.y - submit.height / 2) < 2)
+  const viewport = tab.viewportSize()
+  try {
+    await tab.setViewportSize({ width: 390, height: 844 })
+    assert.ok(await team.evaluate(el => el.scrollWidth <= el.clientWidth))
+    assert.ok(await form.evaluate(el => el.scrollWidth <= el.clientWidth))
+    await capture(team, 'board-staffing-mobile.png')
+  } finally {
+    await tab.setViewportSize(viewport)
+  }
+}
+
 async function staffBoard(page, teamId, headers, fromEntry) {
   const historyPage = fromEntry ? await page.context().newPage() : null
   const teamOn = tab => tab.locator('article.team-entry').filter({ has: tab.locator(`a[href*="teamId=${teamId}"]`) })
@@ -48,6 +71,11 @@ async function staffBoard(page, teamId, headers, fromEntry) {
     assert.equal(await form.locator('dt').count(), 2)
     if (activity === '乙') assert.match(await form.locator('dl').innerText(), /活动预算复核员/)
     await select.selectOption(choice)
+    if (historyPage && activity === '乙') {
+      const decision = teamOn(tab).locator('.dispatch-question')
+      assert.equal(await decision.evaluate(el => el.open), false)
+      await checkStaffingLayout(tab, teamOn(tab), form)
+    }
     if (historyPage || activity === '乙') await capture(form.locator('xpath=ancestor::article[1]'),
       historyPage ? (activity === '甲' ? 'board-v11-roster.png' : 'board-v11-history.png') : 'board-staffing.png')
     const posted = tab.waitForResponse(response => response.url().endsWith('/staffing') && response.request().method() === 'POST')
@@ -217,6 +245,9 @@ async function recoverInline(page, teamId, headers) {
     for (const [id, count] of [[done.id, 1], [failed.id, 3]]) {
       const events = await read(`/${id}/events`)
       assert.equal(events.filter(event => event.eventType === 'dispatched').length, count)
+      assertDispatchTimeline(events, id === done.id ? ['dispatched', 'completed'] : [
+        'dispatched', 'failed', 'retried:user', 'dispatched', 'failed', 'retried:user', 'dispatched', 'completed',
+      ], id)
     }
     console.log('History supplied the missing amount; both open surfaces reached the conclusion without navigation.')
   } finally {
@@ -293,6 +324,11 @@ async function main() {
     assert.equal(tasks.length, 2)
     for (const { task } of tasks) {
       assert.equal(task.status, 'completed')
+      if (staffing) {
+        const response = await page.request.get(`/api/v1/teams/${teamId}/tasks/${task.id}/events`, { headers })
+        assert.equal(response.status(), 200)
+        assertDispatchTimeline((await response.json()).data, ['dispatched', 'completed'], task.id)
+      }
       assert.equal(Number(task.dispatchCount), 1, 'Each member was dispatched exactly once')
     }
     assert.equal(await team.locator('[data-team-run-outcome] header span').innerText(), '综合结论')

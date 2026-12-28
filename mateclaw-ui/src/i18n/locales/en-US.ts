@@ -160,6 +160,7 @@ export default {
     unavailable: 'Team unavailable. Check its status in the roster.',
     roster: 'Teams',
     searchRoster: 'Search teams',
+    teamLead: 'Lead · {name}',
     startTask: 'Start task',
     taskHistory: 'Task history',
     noMatches: 'No matching teams',
@@ -286,6 +287,7 @@ export default {
       sent: 'Recovery requested',
       reload: 'Reload task',
     },
+    dispatchDecision: 'Dispatch approval',
     confirmDispatch: 'Confirm dispatch',
     actionHint: {
       dispatch_confirmation: 'Confirm before dispatch: {subject}',

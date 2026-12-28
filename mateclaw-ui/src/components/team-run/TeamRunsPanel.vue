@@ -52,7 +52,7 @@ const { t } = useI18n()
           </span>
           <TeamRunProgress :progress="run.progress" compact />
         </button>
-        <slot name="entry" :run="run" />
+        <div v-if="$slots.entry" class="run-actions"><slot name="entry" :run="run" /></div>
       </div>
     </div>
     <p v-if="error && runs.length > 0" class="runs-panel__stale">{{ t('teamRuns.loadError') }}</p>
@@ -68,15 +68,16 @@ const { t } = useI18n()
 .runs-panel__header h2 { margin: 0; color: var(--mc-text-primary); font-size: 14px; }
 .runs-panel__refresh { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid var(--mc-border); border-radius: 6px; background: var(--mc-bg-elevated); color: var(--mc-text-secondary); cursor: pointer; }
 .runs-panel__list { display: grid; gap: 6px; padding-top: 10px; }
-.run-record.with-entry { border: 1px solid var(--mc-border); border-radius: 8px; overflow: hidden; }
-.run-record.with-entry .run-row { border-width: 0 0 0 3px; border-radius: 0; }
-.run-record.with-entry :deep(.entry-link) { padding: 5px 12px 8px 15px; }
+.run-record.with-entry { padding-block: 6px 12px; border-bottom: 1px solid var(--mc-border-light); }
+.run-record.with-entry .run-row { border: 0; padding-inline: 0; background: transparent; }
+.run-actions { display: grid; gap: 3px; min-width: 0; }
+.run-record.with-entry :deep(.entry-link) { padding: 3px 0 6px; }
 .run-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; min-height: 72px; padding: 11px 12px; border: 1px solid var(--mc-border); border-left: 3px solid #718096; border-radius: 8px; background: var(--mc-bg-elevated); color: inherit; cursor: pointer; text-align: left; letter-spacing: 0; }
 .run-row:hover, .run-row.is-selected { border-left-color: #16835b; background: rgba(27, 143, 104, 0.055); }
 .run-row:focus-visible, .runs-panel__refresh:focus-visible { outline: 2px solid #16835b; outline-offset: 2px; }
 .run-row__copy { display: grid; min-width: 0; gap: 4px; }
 .run-row__copy strong { color: var(--mc-text-primary); font-size: 13px; overflow-wrap: anywhere; }
-.run-row__copy > span { display: -webkit-box; overflow: hidden; color: var(--mc-text-secondary); font-size: 12px; line-height: 1.4; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
+.run-row__copy > span:not(.run-status) { display: -webkit-box; overflow: hidden; color: var(--mc-text-secondary); font-size: 12px; line-height: 1.4; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
 .runs-panel__state { display: grid; min-height: 180px; place-content: center; gap: 8px; color: var(--mc-text-tertiary); font-size: 13px; text-align: center; }
 .runs-panel__state.is-error, .runs-panel__stale { color: #b53535; }
 .runs-panel__state button { border: 0; background: transparent; color: #16795a; cursor: pointer; }

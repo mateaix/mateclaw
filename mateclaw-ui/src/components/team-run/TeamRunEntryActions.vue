@@ -18,10 +18,13 @@ watch(() => props.entry.interruptedTasks, tasks => {
 <template>
   <TeamRunStaffing v-for="subject in entry.vacantSubjects" :key="entry.id + '/' + subject"
     :run-id="entry.id" :subject="subject" @refresh="emit('refresh', $event)" />
-  <div v-if="entry.dispatchQuestion" class="dispatch-question">
-    <span>{{ t('teamRuns.actionHint.dispatch_confirmation', { subject: entry.dispatchQuestion }) }}</span>
-    <TeamRunConfirm :key="entry.id + '/' + entry.dispatchQuestion" :run-id="entry.id" @refresh="emit('refresh', $event)" />
-  </div>
+  <details v-if="entry.dispatchQuestion" class="dispatch-question" :open="!entry.vacantSubjects?.length">
+    <summary>{{ t('teamRuns.dispatchDecision') }}</summary>
+    <div class="decision-body">
+      <span>{{ entry.dispatchQuestion }}</span>
+      <TeamRunConfirm :key="entry.id + '/' + entry.dispatchQuestion" :run-id="entry.id" @refresh="emit('refresh', $event)" />
+    </div>
+  </details>
   <div v-for="task in entry.interruptedTasks" :key="task.id">
     <button type="button" class="open-task" :aria-expanded="selected === task.id"
       @click="selected = selected === task.id ? '' : task.id">{{ t('teamRuns.recovery.action') }} · {{ task.subject }}</button>
@@ -32,7 +35,9 @@ watch(() => props.entry.interruptedTasks, tasks => {
 
 <style scoped>
 .staffing { padding: 4px 0; }
-.dispatch-question { display: grid; justify-items: start; gap: 6px; padding: 4px 0; font-size: 13px; overflow-wrap: anywhere; }
+.dispatch-question { font-size: 13px; padding: 6px 0; overflow-wrap: anywhere; }
+.dispatch-question summary { cursor: pointer; color: var(--mc-text-secondary); }
+.decision-body { display: grid; justify-items: start; gap: 8px; max-width: 76ch; padding: 10px 0 2px; line-height: 1.65; }
 
 .open-task { padding: 6px 0; border: 0; background: transparent; color: var(--mc-text-primary); font: inherit; font-size: 13px; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
 .open-task::after { content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 4px 2px 8px; border-right: 1px solid; border-bottom: 1px solid; transform: rotate(45deg); }

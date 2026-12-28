@@ -160,6 +160,7 @@ export default {
     unavailable: '团队暂不可用，请返回名册检查团队状态。',
     roster: '团队',
     searchRoster: '搜索团队',
+    teamLead: '负责人 {name}',
     startTask: '发起任务',
     taskHistory: '任务记录',
     noMatches: '暂无符合条件的团队',
@@ -286,6 +287,7 @@ export default {
       sent: '已请求恢复',
       reload: '重新加载任务',
     },
+    dispatchDecision: '派发前确认',
     confirmDispatch: '确认派发',
     actionHint: {
       dispatch_confirmation: '派发前请确认：{subject}',

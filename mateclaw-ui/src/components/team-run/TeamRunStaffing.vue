@@ -65,17 +65,19 @@ async function assign() {
             </template>
           </dl>
         </details>
-        <select v-model="employee" :aria-label="t('teamRuns.selectEmployee')" :disabled="busy" @change="requestId = ''">
-          <option disabled value="">{{ t('teamRuns.selectEmployee') }}</option>
-          <option v-for="person in options.employees" :key="person.id" :value="person.id">
-            {{ person.name }} · {{ t(person.onTeam ? 'teamRuns.inTeam' : 'teamRuns.availableEmployee') }}
-          </option>
-          <option value="new">{{ t('teamRuns.hireEmployee', { role: options.role.title }) }}</option>
-        </select>
+        <div class="staffing-choice">
+          <select v-model="employee" :aria-label="t('teamRuns.selectEmployee')" :disabled="busy" @change="requestId = ''">
+            <option disabled value="">{{ t('teamRuns.selectEmployee') }}</option>
+            <option v-for="person in options.employees" :key="person.id" :value="person.id">
+              {{ person.name }} · {{ t(person.onTeam ? 'teamRuns.inTeam' : 'teamRuns.availableEmployee') }}
+            </option>
+            <option value="new">{{ t('teamRuns.hireEmployee', { role: options.role.title }) }}</option>
+          </select>
+          <button class="btn-secondary" type="button" :disabled="busy || !employee" @click="assign">
+            {{ t(employee === 'new' ? 'teamRuns.hireAndAssign' : 'teamRuns.assignEmployee') }}
+          </button>
+        </div>
         <span v-if="chosen?.duty" class="duty">{{ chosen.duty }}</span>
-        <button class="btn-secondary" type="button" :disabled="busy || !employee" @click="assign">
-          {{ t(employee === 'new' ? 'teamRuns.hireAndAssign' : 'teamRuns.assignEmployee') }}
-        </button>
       </template>
       <span v-else-if="busy" role="status">{{ t('teamRuns.loading') }}</span>
       <span v-if="error" role="alert">{{ error }}</span>
@@ -85,12 +87,22 @@ async function assign() {
 </template>
 
 <style scoped>
-.staffing { padding: 4px 14px 8px; }
-.staffing-link { border: 0; background: transparent; padding: 3px 0; color: var(--mc-primary); cursor: pointer; font: inherit; font-size: 13px; text-align: start; }
-.staffing-form { display: grid; justify-items: start; gap: 6px; padding: 8px 0; font-size: 13px; }
-.staffing-form select { font: inherit; max-width: 100%; padding: 5px; }
-.staffing-form summary { cursor: pointer; }
-.staffing-form dl { margin: 8px 0; }
-.staffing-form dd { margin: 2px 0 6px; color: var(--mc-text-secondary); }
-.duty { color: var(--mc-text-secondary); white-space: pre-line; overflow-wrap: anywhere; }
+.staffing { min-width: 0; padding: 4px 14px 8px; }
+.staffing-link { display: inline-flex; align-items: center; gap: 10px; border: 0; background: transparent; padding: 6px 0; color: var(--mc-text-primary); cursor: pointer; font: inherit; font-size: 13px; text-align: start; }
+.staffing-link[aria-expanded]::after { content: ''; width: 6px; height: 6px; border-right: 1px solid; border-bottom: 1px solid; transform: rotate(45deg); }
+.staffing-link[aria-expanded=true]::after { transform: rotate(225deg); }
+.staffing-form { display: grid; gap: 8px; padding: 14px 16px; margin-block: 4px; background: var(--mc-bg-sunken); border-radius: 10px; font-size: 13px; line-height: 1.6; }
+.staffing-form strong { font-size: 14px; }
+.staffing-choice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.staffing-choice select { min-width: 0; max-width: 100%; width: min(100%, 250px); padding: 8px; font: inherit; border: 1px solid var(--mc-border); border-radius: 7px; color: var(--mc-text-primary); background: var(--mc-bg-elevated); }
+.staffing-choice button { font-size: 13px; }
+.staffing-form summary { color: var(--mc-text-secondary); cursor: pointer; }
+.staffing-form dl { display: grid; grid-template-columns: minmax(8em, 1fr) 2fr; gap: 6px 16px; padding-top: 8px; margin: 8px 0 0; border-top: 1px solid var(--mc-border-light); }
+.staffing-form dd { margin: 0; color: var(--mc-text-secondary); }
+.staffing-form dt, .staffing-form dd, .duty { overflow-wrap: anywhere; }
+.duty { color: var(--mc-text-secondary); white-space: pre-line; }
+@media (max-width: 600px) {
+  .staffing-form dl { grid-template-columns: 1fr; gap: 2px; }
+  .staffing-form dt:not(:first-child) { margin-top: 6px; }
+}
 </style>

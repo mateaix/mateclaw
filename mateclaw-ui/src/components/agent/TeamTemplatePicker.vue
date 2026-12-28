@@ -98,7 +98,7 @@ onBeforeUnmount(() => version++)
 </script>
 
 <template>
-  <section class="team-template mc-surface-card">
+  <section class="team-template">
     <header>
       <h3>{{ t('teamTemplate.label') }}</h3>
       <button type="button" :aria-expanded="open" :disabled="saving" @click="toggle">
@@ -141,10 +141,11 @@ onBeforeUnmount(() => version++)
 </template>
 
 <style scoped>
-.team-template { padding: 18px 20px; margin-bottom: 16px; }
+.team-template { margin: 0 0 14px; }
+.team-template form { background: var(--mc-bg-elevated); border: 1px solid var(--mc-border-light); border-radius: 12px; padding: 16px; }
 header, label, footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 h3, p { margin: 2px 0; }
-h3 { font-size: 16px; }
+h3 { font-size: 14px; font-weight: 600; color: var(--mc-text-secondary); }
 p, small, footer { color: var(--mc-text-secondary); font-size: 13px; }
 form { display: grid; gap: 14px; border-top: 1px solid var(--mc-border); padding-top: 16px; margin-top: 16px; }
 label span { display: grid; gap: 4px; font-size: 14px; }

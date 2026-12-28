@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { Connection } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { teamApi, teamRunApi, type TeamRunEntry, type TeamVO, type TeamRun } from '@/api'
 import { useTeamRunHistory } from '@/composables/useTeamRunHistory'
@@ -135,24 +136,35 @@ onBeforeUnmount(() => {
   <p v-else-if="!matches.length" role="status">{{ t('teams.noMatches') }}</p>
   <div v-else class="teams-grid">
     <button v-if="entryError" class="history-link" @click="refreshEntries">{{ t('teamRuns.recovery.reloadProgress') }}</button>
-    <article v-for="{ team } in matches" :key="team.id" class="team-entry mc-surface-card" :class="{ expanded: expanded === team.id }">
-      <h3>{{ team.name }}</h3>
-      <p v-if="team.description">{{ team.description }}</p>
-      <div class="actions">
-        <RouterLink v-if="team.status === 'active' && available.has(team.leadAgentId)" class="btn-primary"
-          :to="{ path: '/chat', query: { teamId: team.id, agentId: team.leadAgentId, action: 'newChat' } }">
-          {{ t('teams.startTask') }}
-        </RouterLink>
-        <span v-else>{{ t(team.status === 'active' ? 'teams.chatUnavailable' : 'teams.paused') }}</span>
-        <button class="history-link" :aria-expanded="expanded === team.id" @click="toggleHistory(team.id)">
-          {{ t('teams.taskHistory') }}
-        </button>
-      </div>
+    <article v-for="{ team, memberCount, leadName } in matches" :key="team.id" class="team-entry mc-surface-card" :class="{ expanded: expanded === team.id }">
+      <header class="team-header">
+        <span class="team-symbol" aria-hidden="true"><Connection /></span>
+        <div class="team-identity">
+          <h3>{{ team.name }}</h3>
+          <p class="team-meta"><span>{{ t('teams.memberCount', { count: memberCount }) }}</span>
+            <span v-if="leadName">{{ t('teams.teamLead', { name: leadName }) }}</span></p>
+        </div>
+        <div class="actions">
+          <RouterLink v-if="team.status === 'active' && available.has(team.leadAgentId)" class="btn-primary"
+            :to="{ path: '/chat', query: { teamId: team.id, agentId: team.leadAgentId, action: 'newChat' } }">
+            {{ t('teams.startTask') }}
+          </RouterLink>
+          <span v-else>{{ t(team.status === 'active' ? 'teams.chatUnavailable' : 'teams.paused') }}</span>
+          <button class="history-link" :aria-expanded="expanded === team.id" @click="toggleHistory(team.id)">
+            {{ t('teams.taskHistory') }}
+          </button>
+        </div>
+      </header>
+      <p v-if="team.description" class="team-description">{{ team.description }}</p>
       <div v-if="expanded !== team.id && entriesByTeam.get(team.id)?.length" class="entry-progress">
-        <TeamRunEntryLink v-for="entry in entriesByTeam.get(team.id)?.slice(0, 3)" :key="entry.id" :entry="entry" :can-act="canAct && team.status === 'active'" show-title @refresh="refreshAfterAction(entry, $event)" />
+        <div v-for="entry in entriesByTeam.get(team.id)?.slice(0, 3)" :key="entry.id" class="entry-item">
+          <TeamRunEntryLink :entry="entry" :can-act="canAct && team.status === 'active'" show-title @refresh="refreshAfterAction(entry, $event)" />
+        </div>
         <details v-if="(entriesByTeam.get(team.id)?.length || 0) > 3">
           <summary>{{ t('teamRuns.loadMore') }}</summary>
-          <TeamRunEntryLink v-for="entry in entriesByTeam.get(team.id)?.slice(3)" :key="entry.id" :entry="entry" :can-act="canAct && team.status === 'active'" show-title @refresh="refreshAfterAction(entry, $event)" />
+          <div v-for="entry in entriesByTeam.get(team.id)?.slice(3)" :key="entry.id" class="entry-item">
+            <TeamRunEntryLink :entry="entry" :can-act="canAct && team.status === 'active'" show-title @refresh="refreshAfterAction(entry, $event)" />
+          </div>
         </details>
       </div>
       <TeamRunsPanel v-if="expanded === team.id && !history.selectedRun.value" :runs="history.runs.value" :error="history.error.value" :selected-run-id="history.selectedRunId.value"
@@ -193,22 +205,32 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.teams-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); align-items: start; gap: 16px; }
-.team-entry { display: grid; gap: 12px; padding: 20px; min-width: 0; }
-.team-entry.expanded { grid-column: 1 / -1; }
-.entry-progress { border-top: 1px solid var(--mc-border-light); }
-.run-result { max-width: 80ch; }
-.run-result h4 { margin: 6px 0; }
-.run-result details { font-size: 13px; }
-.run-result summary { padding: 8px 0; cursor: pointer; }
-.run-result details div { margin-block: 8px; }
+.teams-grid { display: grid; gap: 12px; }
+.team-entry { min-width: 0; padding: clamp(14px, 2.2vw, 26px); display: grid; gap: 12px; }
+.team-header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.team-symbol { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 12px; background: var(--mc-bg-sunken); color: var(--mc-text-secondary); }
+.team-symbol svg { width: 22px; }
+.team-identity { flex: 1 1 140px; min-width: 0; }
 .team-entry h3, .team-entry p { margin: 0; overflow-wrap: anywhere; }
-.team-entry h3 { font-size: 16px; }
-.team-entry p, .actions { font-size: 13px; color: var(--mc-text-secondary); }
-.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.actions a { text-decoration: none; padding: 8px 16px; border-radius: 999px; border: 1px solid var(--mc-border); background: var(--mc-bg-sunken); color: var(--mc-text-primary); font-weight: 600; }
-.actions a:hover { border-color: var(--mc-primary); color: var(--mc-primary); }
-.history-link { background: none; border: 0; color: inherit; cursor: pointer; padding: 8px 0; }
+.team-entry h3 { font-size: 17px; font-weight: 650; line-height: 1.4; }
+.team-meta, .team-description { font-size: 13px; color: var(--mc-text-secondary); }
+.team-meta { display: flex; flex-wrap: wrap; column-gap: 8px; }
+.team-meta span + span::before { content: '·'; margin-right: 8px; }
+.team-description { line-height: 1.6; }
+.actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 13px; }
+.actions a, .actions .history-link { padding: 7px 12px; border-radius: 8px; font-weight: 550; }
+.actions a { background: var(--mc-text-primary); color: var(--mc-bg-elevated); text-decoration: none; }
+.actions a:hover { opacity: .85; }
+.actions .history-link:hover, .actions .history-link[aria-expanded=true] { background: var(--mc-bg-sunken); text-decoration: none; }
+.entry-progress, .team-entry > .runs-panel { border-top: 1px solid var(--mc-border-light); padding-top: 10px; }
+.entry-item + .entry-item { margin-top: 10px; border-top: 1px solid var(--mc-border-light); padding-top: 8px; }
+.entry-item { display: grid; gap: 4px; }
+.run-result { display: grid; gap: 8px; max-width: 80ch; min-width: 0; }
+.run-result h4 { margin: 0; }
+.run-result details { font-size: 13px; }
+.run-result summary, .entry-progress summary { padding: 8px 0; font-size: 13px; cursor: pointer; }
+.run-result details div { margin-block: 8px; }
+.history-link { background: none; border: 0; color: var(--mc-text-secondary); cursor: pointer; padding: 6px 0; font: inherit; }
 .back-link { justify-self: start; }
 .history-link:hover { text-decoration: underline; }
 </style>
