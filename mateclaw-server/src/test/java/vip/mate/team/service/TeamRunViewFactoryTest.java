@@ -53,6 +53,24 @@ class TeamRunViewFactoryTest {
     }
 
     @Test
+    void planningEntriesExposeOnlyOutstandingStaffingAndConfirmation() {
+        var run = run(TeamDispatchPlan.metadata(List.of("Assigned", "Vacant"), "Approve the budget?"));
+        run.setStatus(TeamRunStatus.PLANNING);
+        var assigned = task(101L, 201L, null);
+        assigned.setSubject("Assigned");
+        var progress = new TeamRunView.Progress(1, 0, 0, 0, 0);
+        for (boolean full : List.of(false, true)) {
+            var entry = TeamRunViewFactory.create(run, TeamRunStatus.PLANNING, progress, List.of(assigned), full).getEntry();
+            assertEquals(List.of("Vacant"), entry.vacantSubjects());
+            assertEquals("Approve the budget?", entry.dispatchQuestion());
+        }
+        run.setStatus(TeamRunStatus.RUNNING);
+        var active = TeamRunViewFactory.create(run, TeamRunStatus.RUNNING, progress, List.of(assigned), false).getEntry();
+        assertEquals(List.of(), active.vacantSubjects());
+        assertNull(active.dispatchQuestion());
+    }
+
+    @Test
     void recoverySurvivesBothDetailAndSummaryReads() {
         TeamTaskEntity retry = task(101L, 201L, "{\"recoveryRevision\":1,\"recoveryInformation\":\"additional input\"}");
         retry.setStatus(TeamTaskStatus.IN_PROGRESS);

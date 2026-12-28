@@ -2,12 +2,13 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowDown } from '@element-plus/icons-vue'
-import { teamRunApi, type TeamRun, type TeamRunTask } from '@/api'
+import type { TeamRun, TeamRunTask } from '@/api'
 import { getActivePinia } from 'pinia'
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore'
 import TeamRunDeliverySummary from './TeamRunDeliverySummary.vue'
 import TeamRunProgress from './TeamRunProgress.vue'
 import TeamRunRecovery from './TeamRunRecovery.vue'
+import TeamRunConfirm from './TeamRunConfirm.vue'
 import TeamRunStaffing from './TeamRunStaffing.vue'
 import TeamRunStatus from './TeamRunStatus.vue'
 import type { TeamRunRoute } from './teamRunPresentation'
@@ -50,24 +51,9 @@ const progressRows = computed(() => contributions.value.filter(item => !['failed
     : item.recovered && item.status === 'pending' ? 'teamRuns.recovery.queued'
     : `teams.status.${item.status}`,
 })))
-const confirming = ref(false)
-const confirmFailed = ref(false)
 const confirmedId = ref('')
 const question = computed(() => props.run.attentionItems?.find(item => item.type === 'dispatch_confirmation'))
 const mayConfirm = computed(() => question.value && canStaff.value)
-async function confirmDispatch() {
-  if (confirming.value) return
-  confirming.value = true
-  confirmFailed.value = false
-  try {
-    await teamRunApi.confirmDispatch(props.run.id)
-    confirmedId.value = props.run.id
-  } catch {
-    confirmFailed.value = true
-  } finally {
-    confirming.value = false
-  }
-}
 const isExpanded = ref(props.expanded)
 const outcomePreview = computed(() => {
   const text = (props.run.finalSummary || '')
@@ -138,10 +124,8 @@ function toggle() {
     <template v-if="canStaff">
       <TeamRunStaffing v-for="gap in gaps" :key="run.id + gap.id" :run-id="run.id" :subject="gap.message" />
     </template>
-    <button v-if="mayConfirm && confirmedId !== run.id" type="button" class="btn-secondary" :disabled="confirming" @click="confirmDispatch">
-      {{ t('teamRuns.confirmDispatch') }}
-    </button>
-    <span v-if="confirmFailed" role="alert">{{ t('teamRuns.retryLoad') }}</span>
+    <TeamRunConfirm v-if="mayConfirm && confirmedId !== run.id" :key="run.id" :run-id="run.id"
+      @refresh="applied => { if (applied) confirmedId = run.id }" />
     <TeamRunDeliverySummary
       v-if="isExpanded"
       :id="`team-run-detail-${run.id}`"

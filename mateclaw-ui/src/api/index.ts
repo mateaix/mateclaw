@@ -1200,6 +1200,8 @@ export interface TeamRunLiveness { state: TeamRunLivenessState; lastActivityAt: 
 export interface TeamRunMetrics { durationSeconds: number | null; totalTasks: number; completedTasks: number; failedTasks: number; deliverableCount: number }
 export type InterruptedTeamTask = Pick<TeamRunTask, 'id' | 'subject' | 'status' | 'reason' | 'conversationId'>
 export interface TeamRunEntry {
+  vacantSubjects?: string[]
+  dispatchQuestion?: string | null
   interruptedTasks?: InterruptedTeamTask[]
   id: string
   teamId: string

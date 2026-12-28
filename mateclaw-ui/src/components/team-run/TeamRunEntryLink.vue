@@ -7,7 +7,8 @@ import type { TeamRunEntry } from '@/api'
 const props = defineProps<{ entry: TeamRunEntry; canAct: boolean; showTitle?: boolean }>()
 const emit = defineEmits<{ refresh: [applied: boolean] }>()
 const linkedAttention = computed(() => props.entry.attention.filter(subject =>
-  !props.canAct || !props.entry.interruptedTasks?.some(task => task.subject === subject)))
+  !props.canAct || !(props.entry.interruptedTasks?.some(task => task.subject === subject)
+    || props.entry.vacantSubjects?.includes(subject) || subject === props.entry.dispatchQuestion)))
 const { t } = useI18n()
 </script>
 
@@ -18,7 +19,8 @@ const { t } = useI18n()
     <span v-if="linkedAttention.length">{{ t(canAct ? 'teamRuns.recovery.action' : 'teamRuns.recovery.adminAction') }} · {{ linkedAttention.join(' / ') }}</span>
     <span v-if="entry.retrying.length">{{ t('teamRuns.recovery.retrying') }} · {{ entry.retrying.join(' / ') }}</span>
     <span v-if="entry.hasConclusion">{{ t(entry.status === 'partial' ? 'teamRuns.quality.partial' : 'teamRuns.recovery.conclusion') }}</span>
-    <span v-if="!linkedAttention.length && !entry.retrying.length && !entry.hasConclusion && (!showTitle || !entry.attention.length)">{{ t('teamRuns.recovery.viewCard') }}</span>
+    <span v-if="showTitle && !entry.attention.length && !entry.retrying.length && !entry.hasConclusion">{{ t(`teamRuns.status.${entry.status}`) }}</span>
+    <span v-else-if="!linkedAttention.length && !entry.retrying.length && !entry.hasConclusion && (!showTitle || !entry.attention.length)">{{ t('teamRuns.recovery.viewCard') }}</span>
   </RouterLink>
   <TeamRunEntryActions v-if="canAct" :entry="entry" @refresh="emit('refresh', $event)" />
 </template>

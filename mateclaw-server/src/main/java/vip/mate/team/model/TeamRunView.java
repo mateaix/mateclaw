@@ -69,13 +69,20 @@ public record TeamRunView(
                 .filter(task -> TeamTaskStatus.RETRYABLE.contains(task.status()))
                 .map(task -> new InterruptedTask(task.id(), task.subject(), task.status(), task.reason(), task.conversationId()))
                 .toList();
+        List<String> vacantSubjects = TeamRunStatus.PLANNING.equals(status) ? attentionItems.stream()
+                .filter(item -> "missing_assignee".equals(item.type())).map(AttentionItem::message).toList() : List.of();
+        String dispatchQuestion = TeamRunStatus.PLANNING.equals(status) ? attentionItems.stream()
+                .filter(item -> "dispatch_confirmation".equals(item.type())).map(AttentionItem::message)
+                .findFirst().orElse(null) : null;
         return new Entry(id, teamId, leadAgentId, leadConversationId, title, status,
-                List.copyOf(attention), List.copyOf(retrying), finalSummary != null && !finalSummary.isBlank(), interrupted);
+                List.copyOf(attention), List.copyOf(retrying), finalSummary != null && !finalSummary.isBlank(), interrupted,
+                vacantSubjects, dispatchQuestion);
     }
 
     public record Entry(Long id, Long teamId, Long leadAgentId, String leadConversationId,
                         String title, String status, List<String> attention, List<String> retrying,
-                        boolean hasConclusion, List<InterruptedTask> interruptedTasks) {}
+                        boolean hasConclusion, List<InterruptedTask> interruptedTasks,
+                        List<String> vacantSubjects, String dispatchQuestion) {}
 
     public record InterruptedTask(Long id, String subject, String status, String reason, String conversationId) {}
 

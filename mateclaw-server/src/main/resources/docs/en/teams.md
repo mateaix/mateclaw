@@ -113,6 +113,8 @@ The team entry lists assignments needing attention, retries in progress, and the
 
 Workspace administrators can select an interrupted assignment on the team roster, in the history list, or in a record’s detail view. Leave the input empty to retry that assignment, or supply the missing information and resume. Both views update automatically and retain the results of completed members.
 
+For an open role, select the assignment to inspect its duties and the division of work. Assign an existing employee or create one for the role. Work continues when all roles are filled and any requested dispatch confirmation has been given. The roster and task history both reflect the change.
+
 ---
 
 ## Core concepts

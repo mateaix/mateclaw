@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { teamRunApi, type TeamStaffingOptions } from '@/api'
 
 const props = defineProps<{ runId: string; subject: string }>()
+const emit = defineEmits<{ refresh: [applied: boolean] }>()
 const { t } = useI18n()
 const open = ref(false)
 const busy = ref(false)
@@ -42,6 +43,7 @@ async function assign() {
     error.value = cause instanceof Error ? cause.message : t('teamRuns.loadError')
   } finally {
     busy.value = false
+    emit('refresh', saved.value)
   }
 }
 </script>

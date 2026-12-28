@@ -191,7 +191,8 @@ public class TeamRunService {
 
     public List<TeamRunView.Entry> rosterEntries(Long workspaceId) {
         return summaryViews(runMapper.rosterRuns(workspaceId)).stream().map(TeamRunView::getEntry)
-                .filter(entry -> !entry.attention().isEmpty() || !entry.retrying().isEmpty() || entry.hasConclusion())
+                .filter(entry -> !entry.attention().isEmpty() || !entry.retrying().isEmpty() || entry.hasConclusion()
+                        || TeamRunStatus.RUNNING.equals(entry.status()) || TeamRunStatus.FINALIZING.equals(entry.status()))
                 .toList();
     }
 

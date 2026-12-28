@@ -4,6 +4,7 @@
 // Pass --entry to verify team entry and history links throughout recovery.
 // Pass --reentry to also reload and reopen the recovered run from task history.
 // Pass --recovery to interrupt one board member and resume from a partial conclusion.
+// Pass --staffing-entry to staff from the roster and history, then confirm in place.
 // Pass --staffing to cover both staffing choices, replay and dispatch confirmation.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -15,7 +16,16 @@ async function capture(locator, filename) {
   if (dir) await locator.screenshot({ path: path.join(dir, filename) })
 }
 
-async function staffFromCard(page, teamId, headers) {
+async function staffBoard(page, teamId, headers, fromEntry) {
+  const historyPage = fromEntry ? await page.context().newPage() : null
+  const teamOn = tab => tab.locator('article.team-entry').filter({ has: tab.locator(`a[href*="teamId=${teamId}"]`) })
+  if (historyPage) {
+    await page.goto('/agents?filter=teams')
+    await historyPage.goto('/agents?filter=teams')
+    await teamOn(historyPage).getByRole('button', { name: '任务记录', exact: true }).click()
+  }
+  const surfaces = historyPage ? [teamOn(page), teamOn(historyPage)] : [page]
+
   const employee = await page.request.post('/api/v1/agents', { headers, data: {
     name: '活动预算复核员', description: '独立核算活动成本并检查预算上限。', runtimeType: 'native',
   } })
@@ -23,7 +33,10 @@ async function staffFromCard(page, teamId, headers) {
   assert.ok(available?.id)
   const tasks = async () => (await (await page.request.get(`/api/v1/teams/${teamId}/tasks`, { headers })).json()).data
   for (const [activity, choice, action] of [['甲', available.id, '确认分配'], ['乙', 'new', '补建并分配']]) {
-    const button = page.getByRole('button', { name: new RegExp('分配负责人.*' + activity) })
+    const tab = activity === '乙' && historyPage ? historyPage : page
+    const gap = surface => surface.getByRole('button', { name: new RegExp('分配负责人.*' + activity) })
+    await Promise.all(surfaces.map(surface => gap(surface).waitFor({ timeout: 360000 })))
+    const button = gap(historyPage ? teamOn(tab) : tab)
     await button.click({ timeout: 360000 })
     const form = button.locator('..')
     const select = form.getByRole('combobox')
@@ -35,17 +48,34 @@ async function staffFromCard(page, teamId, headers) {
     assert.equal(await form.locator('dt').count(), 2)
     if (activity === '乙') assert.match(await form.locator('dl').innerText(), /活动预算复核员/)
     await select.selectOption(choice)
-    if (activity === '乙') await capture(form.locator('xpath=ancestor::article[1]'), 'board-staffing.png')
-    const posted = page.waitForResponse(response => response.url().endsWith('/staffing') && response.request().method() === 'POST')
+    if (historyPage || activity === '乙') await capture(form.locator('xpath=ancestor::article[1]'),
+      historyPage ? (activity === '甲' ? 'board-v11-roster.png' : 'board-v11-history.png') : 'board-staffing.png')
+    const posted = tab.waitForResponse(response => response.url().endsWith('/staffing') && response.request().method() === 'POST')
     await form.getByRole('button', { name: action }).click()
     const res = await posted
     assert.equal((await res.json()).code, 200)
     const replay = await page.request.post(res.url(), { headers, data: res.request().postDataJSON() })
     assert.equal((await replay.json()).code, 200)
+    await Promise.all(surfaces.map(surface => gap(surface).waitFor({ state: 'hidden' })))
     assert.ok((await tasks()).every(row => Number(row.task.dispatchCount) === 0))
   }
   const confirm = page.getByRole('button', { name: '确认派发', exact: true })
+  const confirmed = page.waitForResponse(res => res.url().endsWith('/confirm-dispatch') && res.request().method() === 'POST')
   await confirm.click()
+  const response = await confirmed
+  assert.equal((await response.json()).code, 200)
+  if (historyPage) {
+    const replay = await historyPage.request.post(response.url(), { headers })
+    assert.equal((await replay.json()).code, 200)
+    const runId = (await tasks())[0].task.runId
+    for (const surface of surfaces) {
+      await surface.getByRole('button', { name: '确认派发', exact: true }).waitFor({ state: 'hidden' })
+    }
+    await Promise.all(surfaces.map(surface => surface.locator(`[data-progress-link="${runId}"]`)
+      .getByText('已有结论').waitFor({ timeout: 900000 })))
+    assert.ok([page, historyPage].every(tab => new URL(tab.url()).pathname === '/agents'))
+    await historyPage.close()
+  }
   console.log('Existing employee assigned, vacant role hired, duplicate requests replayed, dispatch confirmed.')
 }
 
@@ -220,7 +250,8 @@ async function main() {
     const entry = process.argv.includes('--entry')
     const reentry = entry || process.argv.includes('--reentry')
     const recovery = inline || reentry || process.argv.includes('--recovery')
-    const staffing = process.argv.includes('--staffing')
+    const staffingEntry = process.argv.includes('--staffing-entry')
+    const staffing = staffingEntry || process.argv.includes('--staffing')
     const headers = {
       Authorization: 'Bearer ' + auth.token,
       'X-Workspace-Id': process.env.MATECLAW_TEST_WORKSPACE || '1',
@@ -235,8 +266,8 @@ async function main() {
     console.log('Progress visible', await page.locator('[data-team-run-toggle]').first().innerText())
     if (inline) await recoverInline(page, teamId, headers)
     const verifyRecovery = recovery && !inline ? await recoverFromCard(page, teamId, headers, reentry, entry) : null
-    if (staffing) await staffFromCard(page, teamId, headers)
-    if (!inline) await page.locator('.run-card.is-completed [data-team-run-outcome-preview]').waitFor({ timeout: 900000 })
+    if (staffing) await staffBoard(page, teamId, headers, staffingEntry)
+    if (!inline && !staffingEntry) await page.locator('.run-card.is-completed [data-team-run-outcome-preview]').waitFor({ timeout: 900000 })
     await page.goto('/agents?filter=teams')
     const team = page.locator('article.team-entry').filter({ has: page.locator(`a[href*="teamId=${teamId}"]`) })
     await team.getByRole('button', { name: '任务记录', exact: true }).click()
@@ -273,7 +304,7 @@ async function main() {
       await openProgressEntry(page, teamId, tasks[0].task.runId, '已有结论', true)
       assert.match(await page.locator('.run-card.is-completed [data-team-run-outcome]').innerText(), /80/)
     }
-    if (staffing) await capture(team, 'board-staffing-history.png')
+    if (staffing) await capture(team, staffingEntry ? 'board-v11-conclusion.png' : 'board-staffing-history.png')
     console.log('Recovered from task history', teamId, conclusion, results)
   } finally {
     await browser.close()
