@@ -49,7 +49,7 @@ public record TeamRunView(
 
     public static final String MODEL_QUEUE_TIMEOUT = "MODEL_QUEUE_TIMEOUT";
 
-    public record MemberActivity(Long taskId, Long agentId, String subject, String state, String retryReason) {}
+    public record MemberActivity(Long taskId, Long agentId, String subject, String state, String retryReason, int retryCount) {}
 
     /** The same lightweight entry is used by the team roster and paginated history. */
     public Entry getEntry() {

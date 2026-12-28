@@ -31,6 +31,7 @@ function reasonText(reason: string) {
   <div v-for="row in rows" :key="row.taskId" class="member-activity" :data-member-activity="row.state" :data-task-id="row.taskId">
     <strong>{{ t('teamRuns.activity.' + row.state) }} · {{ memberName(row) }}</strong>
     <span v-if="memberName(row) !== row.subject">{{ row.subject }}</span>
+    <span v-if="row.retryCount">{{ t('teamRuns.activity.retryCount', { n: row.retryCount }) }}</span>
     <span v-if="row.retryReason">{{ row.state === 'interrupted' ? reasonText(row.retryReason) : t('teamRuns.activity.retryReason', { reason: reasonText(row.retryReason) }) }}</span>
     <small>{{ t(row.state === 'interrupted' ? (canAct ? 'teamRuns.recovery.action' : 'teamRuns.recovery.adminAction') : 'teamRuns.recovery.noAction') }}</small>
   </div>

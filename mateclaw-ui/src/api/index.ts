@@ -1204,6 +1204,7 @@ export interface TeamMemberActivity {
   agentId: string
   subject: string
   state: 'queued' | 'retrying' | 'interrupted'
+  retryCount?: number
   retryReason: string | null
 }
 export interface TeamRunEntry {

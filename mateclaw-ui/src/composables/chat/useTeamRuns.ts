@@ -143,7 +143,7 @@ export function useTeamRuns(
     const terminalEvent = ['completed', 'failed', 'cancelled', 'stopped'].includes(
       typeof event.data.status === 'string' ? event.data.status : '',
     ) || ['team_run_completed', 'team_run_failed', 'team_run_cancelled', 'team_run_stopped'].includes(event.event)
-    const taskTransition = ['team_task_model_admission', 'team_task_retried', 'team_task_dispatched', 'team_task_failed',
+    const taskTransition = ['team_task_model_admission', 'team_task_retrying', 'team_task_retried', 'team_task_dispatched', 'team_task_failed',
       'team_task_completed', 'team_task_awaiting_approval', 'team_task_in_review'].includes(event.event)
     void refreshRun(runId, terminalEvent || taskTransition)
   }

@@ -19,13 +19,17 @@ it('shows the member and keeps timeout feedback when a retry queues again', asyn
     expect(host.textContent).toContain('无需处理')
     rows.value[0].state = 'interrupted'
     rows.value[0].retryReason = 'MODEL_QUEUE_TIMEOUT'
+    rows.value[0].retryCount = 1
     await nextTick()
     expect(host.textContent).toContain('等待模型超时')
     expect(host.textContent).toContain('需要你处理')
+    expect(host.textContent).toContain('已重试 1 次')
+    rows.value[0].retryCount = 2
     for (const state of ['retrying', 'queued'] as const) {
       rows.value[0].state = state
       await nextTick()
       expect(host.textContent).toContain('重试原因 · 等待模型超时')
+      expect(host.textContent).toContain('已重试 2 次')
       expect(host.textContent).toContain('无需处理')
     }
     rows.value = []

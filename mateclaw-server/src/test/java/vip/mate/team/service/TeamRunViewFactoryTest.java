@@ -72,7 +72,7 @@ class TeamRunViewFactoryTest {
 
     @Test
     void modelWaitIsSpecificToTheActiveAttemptAndRetryCauseSurvivesAdmission() {
-        var working = task(101L, 201L, "{\"retryReason\":\"MODEL_QUEUE_TIMEOUT\"}");
+        var working = task(101L, 201L, "{\"retryReason\":\"MODEL_QUEUE_TIMEOUT\",\"retryCount\":1}");
         working.setSubject("Budget A");
         working.setConversationId("worker-A");
         working.setStatus(TeamTaskStatus.IN_PROGRESS);
@@ -83,7 +83,7 @@ class TeamRunViewFactoryTest {
                 var entry = TeamRunViewFactory.create(run("{}"), TeamRunStatus.RUNNING, progress,
                         List.of(working, done), full, id -> waiting && "worker-A".equals(id)).getEntry();
                 assertEquals(List.of(new TeamRunView.MemberActivity(101L, 201L, "Budget A",
-                        waiting ? "queued" : "retrying", TeamRunView.MODEL_QUEUE_TIMEOUT)), entry.memberActivity());
+                        waiting ? "queued" : "retrying", TeamRunView.MODEL_QUEUE_TIMEOUT, 1)), entry.memberActivity());
             }
         }
         working.setStatus(TeamTaskStatus.FAILED);

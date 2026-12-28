@@ -5,6 +5,7 @@ const http = require('node:http')
 const { setTimeout: delay } = require('node:timers/promises')
 
 const upstream = new URL(process.env.MATECLAW_TEST_MODEL_URL || 'http://127.0.0.1:11434')
+const releaseAfterMs = process.argv.includes('--single-timeout') ? 155000 : 255000
 let heldWorker = false
 
 http.createServer(async (req, res) => {
@@ -15,10 +16,10 @@ http.createServer(async (req, res) => {
     const messages = body.length ? JSON.parse(body).messages : []
     const hold = !heldWorker && messages?.some(message => message.role === 'user'
       && JSON.stringify(message.content).includes('[Assigned team task #'))
-    const releaseAt = Date.now() + 128000
+    const started = Date.now()
     if (hold) {
       heldWorker = true
-      console.log('Holding one worker request beyond the default 120-second admission limit')
+      console.log('Holding one worker slot for', releaseAfterMs, 'ms')
     }
     const headers = { 'content-type': 'application/json' }
     if (req.headers.authorization) headers.authorization = req.headers.authorization
@@ -27,12 +28,25 @@ http.createServer(async (req, res) => {
     const response = await fetch(url, { method: req.method, headers, body: body.length ? body : undefined })
     res.writeHead(response.status, { 'content-type': response.headers.get('content-type') || 'application/json' })
     res.flushHeaders()
-    if (hold) await delay(Math.max(0, releaseAt - Date.now()))
-    if (response.body) for await (const chunk of response.body) res.write(chunk)
+    if (hold) {
+      // Pace genuine SSE frames so the healthy worker keeps its provider slot
+      // across two admission deadlines without triggering the stream idle timeout.
+      const stream = await response.text()
+      const boundaries = Array.from(stream.matchAll(/\r?\n\r?\n/g))
+      if (boundaries.length < 2) throw new Error('Expected multiple worker SSE frames')
+      const boundary = boundaries[Math.floor((boundaries.length - 1) / 2)]
+      const split = boundary.index + boundary[0].length
+      await delay(Math.max(0, started + 125000 - Date.now()))
+      res.write(stream.slice(0, split))
+      await delay(Math.max(0, started + releaseAfterMs - Date.now()))
+      res.write(stream.slice(split))
+    } else if (response.body) {
+      for await (const chunk of response.body) res.write(chunk)
+    }
     res.end()
   } catch (error) {
     if (!res.headersSent) res.writeHead(502)
     res.end()
     console.error(error.message)
   }
-}).listen(18473, '127.0.0.1')
+}).listen(Number(process.env.MATECLAW_TEST_PROXY_PORT || 18473), '127.0.0.1')

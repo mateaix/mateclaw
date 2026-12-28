@@ -1,6 +1,7 @@
 // Run against a disposable workspace with the board template, three reusable members,
 // an active model, and a login response in MATECLAW_TEST_AUTH. Requires Playwright.
-// Pass --model-queue with a real provider holding the first worker stream beyond the default 120s admission limit.
+// Run --model-queue with board-model-queue-proxy.cjs. Add --single-timeout to both
+// commands to verify unattended recovery when capacity returns on the first retry.
 // Pass --inline to retry on the team roster, then supply missing input from history.
 // Pass --entry to verify team entry and history links throughout recovery.
 // Pass --reentry to also reload and reopen the recovered run from task history.
@@ -256,7 +257,7 @@ async function recoverInline(page, teamId, headers) {
   }
 }
 
-async function verifyModelQueue(chat, teamId, headers) {
+async function verifyModelQueue(chat, teamId, headers, singleTimeout) {
   const read = async suffix => (await (await chat.request.get(`/api/v1/teams/${teamId}/tasks${suffix}`, { headers })).json()).data
   const rosterTab = await chat.context().newPage()
   const historyTab = await chat.context().newPage()
@@ -293,9 +294,9 @@ async function verifyModelQueue(chat, teamId, headers) {
         return { members, observer }
       })
     }))
-    const timedOut = card.locator('[data-member-activity="interrupted"]').filter({ hasText: '等待模型超时' })
-    await timedOut.waitFor({ timeout: 360000 })
-    const taskId = await timedOut.getAttribute('data-task-id')
+    const automatic = card.locator('[data-member-activity="queued"]').filter({ hasText: '已重试 1 次' })
+    await automatic.waitFor({ timeout: 360000 })
+    const taskId = await automatic.getAttribute('data-task-id')
     const member = (await read(`/${taskId}`)).task.assigneeName
     assert.ok(member, 'The queued task must have a named assignee')
     for (const handle of observed) {
@@ -306,16 +307,41 @@ async function verifyModelQueue(chat, teamId, headers) {
       assert.ok(queueText?.includes(member), 'The timed-out employee must first appear by name in all three queues')
       await handle.dispose()
     }
-    async function expectState(state, text, screenshot) {
+    async function expectState(state, text, count, screenshot) {
       await Promise.all(surfaces.map(async (surface, index) => {
         const row = surface.locator(`[data-task-id="${taskId}"][data-member-activity="${state}"]`)
         await row.getByText(text, { exact: false }).waitFor({ timeout: 360000 })
         assert.ok((await row.innerText()).includes(member))
+        assert.ok((await row.innerText()).includes(`已重试 ${count} 次`))
         assert.match(await row.innerText(), state === 'interrupted' ? /需要你处理/ : /无需处理/)
         await capture(surface, `board-model-${screenshot}-${index}.png`)
       }))
     }
-    await expectState('interrupted', '等待模型超时', 'timeout')
+    function checkDeadlines(events) {
+      const attempts = events.filter(event => event.eventType === 'dispatched')
+      const failures = events.filter(event => event.eventType === 'failed')
+      for (const [i, failure] of failures.entries()) {
+        assert.equal(failure.detail, 'MODEL_QUEUE_TIMEOUT')
+        const elapsed = Date.parse(failure.createTime) - Date.parse(attempts[i].createTime)
+        assert.ok(elapsed >= 119500 && elapsed <= 140000, `Expected a 120s model queue timeout, got ${elapsed}ms`)
+        console.log('Queue timeout', taskId, i + 1, elapsed)
+      }
+    }
+    await expectState('queued', '等待模型超时', 1, 'automatic')
+    if (singleTimeout) {
+      await Promise.all([roster, history].map(surface => surface.locator(`[data-progress-link="${runId}"]`)
+        .getByText('已有结论').waitFor({ timeout: 900000 })))
+      await card.locator('.is-completed').waitFor()
+      const events = await read(`/${taskId}/events`)
+      assertDispatchTimeline(events, ['dispatched', 'failed', 'retried:system', 'dispatched', 'completed'], taskId)
+      checkDeadlines(events)
+      const tasks = await read('')
+      assert.equal(tasks.length, 2)
+      const sibling = tasks.find(row => row.task.id !== taskId).task
+      assertDispatchTimeline(await read(`/${sibling.id}/events`), ['dispatched', 'completed'], sibling.id)
+      return taskId
+    }
+    await expectState('interrupted', '等待模型超时', 1, 'timeout')
     await card.locator('.is-partial').waitFor({ timeout: 900000 })
     const tasks = await read('')
     assert.equal(tasks.length, 2)
@@ -324,11 +350,9 @@ async function verifyModelQueue(chat, teamId, headers) {
     assert.equal(failed.reason, 'MODEL_QUEUE_TIMEOUT')
     assert.equal(sibling.status, 'completed')
     const initialEvents = await read(`/${taskId}/events`)
-    assertDispatchTimeline(initialEvents, ['dispatched', 'failed'], taskId)
-    const failure = initialEvents.find(event => event.eventType === 'failed')
-    assert.equal(failure.detail, 'MODEL_QUEUE_TIMEOUT')
-    const elapsed = Date.parse(failure.createTime) - Date.parse(initialEvents.find(event => event.eventType === 'dispatched').createTime)
-    assert.ok(elapsed >= 119500 && elapsed <= 140000, `Expected a 120s model queue timeout, got ${elapsed}ms`)
+    const beforeManual = ['dispatched', 'failed', 'retried:system', 'dispatched', 'failed']
+    assertDispatchTimeline(initialEvents, beforeManual, taskId)
+    checkDeadlines(initialEvents)
     await history.getByRole('button', { name: '需要你处理 · ' + failed.subject, exact: true }).click()
     const posted = historyTab.waitForResponse(r => r.url().endsWith(`/tasks/${taskId}/recover`) && r.request().method() === 'POST')
     await history.getByRole('button', { name: '仅重试此任务', exact: true }).click()
@@ -336,11 +360,11 @@ async function verifyModelQueue(chat, teamId, headers) {
     assert.equal((await res.json()).code, 200)
     const replay = await historyTab.request.post(res.url(), { headers, data: res.request().postDataJSON() })
     assert.notEqual((await replay.json()).code, 200)
-    await expectState('retrying', '等待模型超时', 'retry')
+    await expectState('retrying', '等待模型超时', 2, 'retry')
     await Promise.all([roster, history].map(surface => surface.locator(`[data-progress-link="${runId}"]`)
       .getByText('已有结论').waitFor({ timeout: 900000 })))
     await card.locator('.is-completed').waitFor()
-    assertDispatchTimeline(await read(`/${taskId}/events`), ['dispatched', 'failed', 'retried:user', 'dispatched', 'completed'], taskId)
+    assertDispatchTimeline(await read(`/${taskId}/events`), [...beforeManual, 'retried:user', 'dispatched', 'completed'], taskId)
     assertDispatchTimeline(await read(`/${sibling.id}/events`), ['dispatched', 'completed'], sibling.id)
     const retained = (await read('')).find(row => row.task.id === sibling.id).task
     for (const key of ['result', 'conversationId', 'updateTime']) assert.equal(retained[key], sibling[key])
@@ -383,7 +407,7 @@ async function main() {
       'X-Workspace-Id': process.env.MATECLAW_TEST_WORKSPACE || '1',
     }
     await input.fill(modelQueue
-      ? '董事会预算上限90元。请为通用助手分派甲活动预算核算（场地60元、材料40元），为推理分析师分派乙活动预算核算（场地45元、材料35元）。给两位成员的任务说明都写清完整背景：甲场地60元加材料40元，乙场地45元加材料35元，预算上限90元。每位成员只需报告自己负责的一项的总额与是否达标，不需要对方的信息；两人的独立任务均可立即完成。最终比较由负责人汇总。直接派发。如果有成员模型排队超时，保留失败状态并等待我手动重试该项，负责人不要代我重试。'
+      ? '董事会预算上限90元。请为通用助手分派甲活动预算核算（场地60元、材料40元），为推理分析师分派乙活动预算核算（场地45元、材料35元）。给两位成员的任务说明都写清完整背景：甲场地60元加材料40元，乙场地45元加材料35元，预算上限90元。每位成员只需报告自己负责的一项的总额与是否达标，不需要对方的信息；两人的独立任务均可立即完成。最终比较由负责人汇总。直接派发。排队超时由系统按规则恢复，负责人不要另建分工或代为重试。'
       : recovery
       ? '董事会预算上限90元，需在甲乙活动中选一项。立即分派两项独立任务：通用助手核算甲（场地60元、材料40元）；推理分析师核算乙（场地45元，材料费暂缺，必须等我提供，不得估算）。两项负责人已确定，请立即派发。请在乙任务指令中要求成员使用 team_tasks 的 blocker 评论报告缺少材料费并停止，等待我从进度卡补充。甲正常完成。最终请推荐唯一符合预算的活动。'
       : staffing
@@ -392,7 +416,8 @@ async function main() {
     await input.press('Enter')
     await page.locator('[data-team-run-toggle]').first().waitFor({ timeout: 360000 })
     console.log('Progress visible', await page.locator('[data-team-run-toggle]').first().innerText())
-    if (modelQueue) await verifyModelQueue(page, teamId, headers)
+    const automaticallyCompleted = modelQueue
+      ? await verifyModelQueue(page, teamId, headers, process.argv.includes('--single-timeout')) : null
     if (inline) await recoverInline(page, teamId, headers)
     const verifyRecovery = recovery && !inline ? await recoverFromCard(page, teamId, headers, reentry, entry) : null
     if (staffing) await staffBoard(page, teamId, headers, staffingEntry)
@@ -427,7 +452,8 @@ async function main() {
         assert.equal(response.status(), 200)
         assertDispatchTimeline((await response.json()).data, ['dispatched', 'completed'], task.id)
       }
-      assert.equal(Number(task.dispatchCount), 1, 'Each member was dispatched exactly once')
+      assert.equal(Number(task.dispatchCount), task.id === automaticallyCompleted ? 2 : 1,
+        'Dispatch count must match the exact number of attempts in the current budget')
     }
     assert.equal(await team.locator('[data-team-run-outcome] header span').innerText(), '综合结论')
     if (verifyRecovery) {
@@ -438,6 +464,7 @@ async function main() {
       await openProgressEntry(page, teamId, tasks[0].task.runId, '已有结论', true)
       assert.match(await page.locator('.run-card.is-completed [data-team-run-outcome]').innerText(), /80/)
     }
+    if (modelQueue) await capture(team, 'board-model-conclusion.png')
     if (staffing) await capture(team, staffingEntry ? 'board-v11-conclusion.png' : 'board-staffing-history.png')
     console.log('Recovered from task history', teamId, conclusion, results)
   } finally {

@@ -367,7 +367,20 @@ public class TeamDispatchService {
             // even if the retained candidate happens to contain a valid COMPLETED object.
             if (finishReason != null && !finishReason.isBlank()
                     && !Set.of("normal", "summarized", "return_direct").contains(finishReason)) {
-                String reason = TeamRunView.MODEL_QUEUE_TIMEOUT.equals(finishReason) ? finishReason : "WORKER_RUNTIME_NOT_COMPLETED: finishReason="
+                if (TeamRunView.MODEL_QUEUE_TIMEOUT.equals(finishReason)) {
+                    DecisionTicket ticket = decisionAdapter != null && decisionAdapter.enabled()
+                            ? decisionAdapter.judge(current, "WORKER_RUNTIME_NOT_COMPLETED", reply).ticket() : null;
+                    String status = taskService.settleQueueTimeout(snapshot, ticket);
+                    if (TeamTaskStatus.PENDING.equals(status)) {
+                        broadcast(task, "team_task_retrying", Map.of("reason", finishReason));
+                    } else if (TeamTaskStatus.FAILED.equals(status)) {
+                        TeamTaskEntity failed = taskService.getTask(task.getId());
+                        broadcast(failed, "team_task_failed", Map.of("reason", finishReason));
+                        announceService.announceTaskSettled(failed);
+                    }
+                    return;
+                }
+                String reason = "WORKER_RUNTIME_NOT_COMPLETED: finishReason="
                         + TeamResultExcerpt.label(finishReason, 80);
                 boolean failed;
                 if (decisionAdapter != null && decisionAdapter.enabled()) {

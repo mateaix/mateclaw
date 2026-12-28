@@ -63,7 +63,8 @@ final class TeamRunViewFactory {
         if (TeamRunStatus.CANCELLED.equals(status) || TeamRunStatus.COMPLETED.equals(status)) return List.of();
         List<TeamRunView.MemberActivity> rows = new ArrayList<>();
         for (TeamTaskEntity task : tasks) {
-            String reason = metadata(task.getMetadata()).getStr("retryReason");
+            var details = metadata(task.getMetadata());
+            String reason = details.getStr("retryReason");
             String state;
             if (TeamTaskStatus.IN_PROGRESS.equals(task.getStatus()) && queued.test(task.getConversationId())) {
                 state = "queued";
@@ -76,7 +77,7 @@ final class TeamRunViewFactory {
             } else {
                 continue;
             }
-            rows.add(new TeamRunView.MemberActivity(task.getId(), task.getAssigneeAgentId(), task.getSubject(), state, reason));
+            rows.add(new TeamRunView.MemberActivity(task.getId(), task.getAssigneeAgentId(), task.getSubject(), state, reason, details.getInt("retryCount", 0)));
         }
         return List.copyOf(rows);
     }

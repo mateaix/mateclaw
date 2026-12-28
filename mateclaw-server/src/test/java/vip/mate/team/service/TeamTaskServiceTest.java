@@ -17,6 +17,7 @@ import vip.mate.team.model.AgentTeamEntity;
 import vip.mate.decision.api.*;
 import vip.mate.team.model.TeamRunEntity;
 import vip.mate.team.model.TeamRunStatus;
+import vip.mate.team.model.TeamRunView;
 import vip.mate.team.model.TeamTaskCommentEntity;
 import vip.mate.team.model.TeamTaskCreateCommand;
 import vip.mate.team.model.TeamTaskEntity;
@@ -465,6 +466,59 @@ class TeamTaskServiceTest {
         assertEquals(originalMetadata, failed.getMetadata());
 
         verify(projectionScheduler).scheduleTask(5L);
+    }
+
+    @Test
+    void firstQueueTimeoutRecordsOneSystemRetryAndRejectsTheOldAttempt() {
+        var running = WorkerDecisionAdapterTest.task();
+        var snapshot = WorkerDecisionAdapter.Snapshot.capture(running);
+        when(taskMapper.selectOne(any())).thenReturn(running);
+        when(taskMapper.update(isNull(), any())).thenReturn(1);
+        assertEquals(TeamTaskStatus.PENDING, service.settleQueueTimeout(snapshot, null));
+        running.setConversationId("next-worker-conversation");
+        assertNull(service.settleQueueTimeout(snapshot, null));
+
+        var events = ArgumentCaptor.forClass(TeamTaskEventEntity.class);
+        verify(eventMapper, times(2)).insert(events.capture());
+        assertEquals(List.of("failed", "retried"), events.getAllValues().stream()
+                .map(TeamTaskEventEntity::getEventType).toList());
+        assertTrue(events.getAllValues().stream().allMatch(event -> "system".equals(event.getActorType())
+                && TeamRunView.MODEL_QUEUE_TIMEOUT.equals(event.getDetail())));
+        ArgumentCaptor<LambdaUpdateWrapper<TeamTaskEntity>> update = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(taskMapper).update(isNull(), update.capture());
+        assertTrue(update.getValue().getParamNameValuePairs().values().stream().anyMatch(value ->
+                String.valueOf(value).contains("\"queueRetryUsed\":true") && String.valueOf(value).contains("\"retryCount\":1")));
+    }
+
+    @Test
+    void lateQueueTimeoutCannotRequeueACompletedAssignment() {
+        var task = WorkerDecisionAdapterTest.task();
+        var snapshot = WorkerDecisionAdapter.Snapshot.capture(task);
+        task.setStatus(TeamTaskStatus.COMPLETED);
+        when(taskMapper.selectOne(any())).thenReturn(task);
+        assertNull(service.settleQueueTimeout(snapshot, null));
+        verify(taskMapper, never()).update(isNull(), any());
+        verifyNoInteractions(eventMapper, projectionScheduler);
+    }
+
+    @Test
+    void secondQueueTimeoutRequiresHumanRecoveryEvenAfterADispatchBudgetReset() {
+        var running = WorkerDecisionAdapterTest.task();
+        running.setMetadata("{\"queueRetryUsed\":true,\"retryCount\":2}");
+        when(taskMapper.selectOne(any())).thenReturn(running);
+        when(taskMapper.selectById(running.getId())).thenReturn(running);
+        when(taskMapper.update(isNull(), any())).thenReturn(1);
+        assertEquals(TeamTaskStatus.FAILED, service.settleQueueTimeout(WorkerDecisionAdapter.Snapshot.capture(running), null));
+        var event = ArgumentCaptor.forClass(TeamTaskEventEntity.class);
+        verify(eventMapper).insert(event.capture());
+        assertEquals("failed", event.getValue().getEventType());
+        var failed = runTask(5L, TeamTaskStatus.FAILED);
+        failed.setAssigneeAgentId(MEMBER_ID);
+        failed.setReason(TeamRunView.MODEL_QUEUE_TIMEOUT);
+        failed.setMetadata(running.getMetadata());
+        when(taskMapper.selectOne(any())).thenReturn(failed);
+        assertFalse(service.retryTaskFromLead(5L));
+        verify(taskMapper, times(1)).update(isNull(), any());
     }
 
     @Test

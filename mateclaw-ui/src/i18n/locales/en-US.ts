@@ -256,7 +256,7 @@ export default {
     },
   },
   teamRuns: {
-    activity: { queued: 'Waiting for model', retrying: 'Retrying', interrupted: 'Interrupted', timeout: 'Model queue timed out', retryReason: 'Retry reason · {reason}' },
+    activity: { retryCount: 'Retries: {n}', queued: 'Waiting for model', retrying: 'Retrying', interrupted: 'Interrupted', timeout: 'Model queue timed out', retryReason: 'Retry reason · {reason}' },
     viewDivision: 'Team responsibilities',
     vacant: 'Unassigned',
     assignSlot: 'Assign · {subject}',
