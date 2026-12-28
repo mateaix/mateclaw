@@ -3,6 +3,7 @@ import { ElMessage } from 'element-plus'
 import type { Capability } from '@/composables/capabilities'
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore'
 import { i18n } from '@/i18n'
+import { agentGraphRoutes, canVisitGraph } from './agentGraph'
 
 // Augment vue-router's RouteMeta so each route can declare its capability gate.
 declare module 'vue-router' {
@@ -11,6 +12,7 @@ declare module 'vue-router' {
     keepAlive?: boolean
     requireAdmin?: boolean
     requiredCapability?: Capability
+    graphSection?: 'library' | 'designer' | 'history' | 'api'
   }
 }
 
@@ -68,6 +70,7 @@ const router = createRouter({
           component: () => import('@/views/Wiki/index.vue'),
           meta: { title: 'Wiki', requiredCapability: 'view:wiki' },
         },
+        ...agentGraphRoutes,
         {
           path: 'enterprise',
           name: 'Enterprise',
@@ -383,7 +386,7 @@ const router = createRouter({
 // to a protected route (the store enforces default-deny while accessLoaded is
 // false; we await refreshAccess so the decision is made on real data).
 router.beforeEach(async (to) => {
-  if (import.meta.env.VITE_SKIP_AUTH === 'true') return true
+  if (import.meta.env.VITE_SKIP_AUTH === 'true' && !to.meta.graphSection) return true
   const token = localStorage.getItem('token')
 
   if (to.name === 'Login' && token) return { path: '/' }
@@ -399,6 +402,9 @@ router.beforeEach(async (to) => {
     }
   }
 
+  if (to.meta.graphSection) {
+    return await canVisitGraph(store, to.meta.graphSection, to.params.id) || { name: 'Forbidden' }
+  }
   const requireAdmin = to.meta.requireAdmin === true
   if (requireAdmin && !store.isGlobalAdmin) {
     return store.can('chat') ? { path: '/chat' } : { path: '/forbidden' }
@@ -466,6 +472,7 @@ export function warmRouteChunks(): void {
   // after its first navigation, so the function filter naturally skips views
   // that are already loaded.
   const loaders = router.getRoutes()
+    .filter(route => !route.meta.graphSection)
     .map((route) => route.components?.default)
     .filter((component): component is () => Promise<unknown> => typeof component === 'function')
   let index = 0

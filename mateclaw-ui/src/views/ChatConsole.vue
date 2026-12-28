@@ -9,6 +9,7 @@
 
     <!-- 会话侧边栏 -->
     <ConversationSidebar
+      :workflow="graphChat.active"
       :conversations="conversations"
       :current-conversation-id="currentConversationId"
       :agents="agents"
@@ -17,15 +18,28 @@
       :mobile-open="convPanelOpen"
       :is-mobile="isMobile"
       @select="selectConversation"
-      @new-chat="newConversation"
+      @new-chat="startVisibleChat"
       @agent-picked="onAgentPicked"
       @toggle-collapse="toggleConvPanel"
       @refresh="loadConversations"
       @deleted="onConversationsDeleted"
-    />
+    >
+      <template #tabs>
+        <GraphChatTabs v-if="graphChat.allowed" :chat="graphChat" :compact="convPanelCollapsed && !isMobile"
+          @agents="syncRouteState(true)" />
+      </template>
+      <template #workflows>
+        <GraphConversationList v-if="graphChat.opened" v-show="graphChat.active" :chat="graphChat"
+          :compact="convPanelCollapsed && !isMobile" @chosen="convPanelOpen = false" />
+      </template>
+    </ConversationSidebar>
+    <GraphChatPanel v-if="graphChat.opened" v-show="graphChat.active" :chat="graphChat" :mobile="isMobile"
+      @toggle="convPanelOpen = !convPanelOpen" />
 
     <!-- 主聊天区域 -->
     <div
+      ref="agentArea"
+      v-show="!graphChat.active"
       class="chat-area"
       @dragenter.prevent="onDragEnter"
       @dragover.prevent
@@ -295,6 +309,7 @@
 
         <!-- 运行总览侧栏：计划进度 + 子 Agent 实时状态 -->
         <RunOverviewPanel
+          v-if="!graphChat.active"
           :messages="messages"
           :is-generating="isGenerating"
           :agent-type="currentAgent?.agentType"
@@ -302,7 +317,7 @@
 
         <!-- Talk Mode 覆盖层 -->
         <TalkMode
-          v-if="showTalkMode"
+          v-if="showTalkMode && !graphChat.active"
           :visible="showTalkMode"
           :agent-id="selectedAgentId"
           :conversation-id="currentConversationId"
@@ -315,6 +330,7 @@
 
 <script lang="ts">
 let cachedAgents: import('@/types').Agent[] = []
+let cachedAgentScope = ''
 </script>
 
 <script setup lang="ts">
@@ -358,6 +374,8 @@ import TeamWorkerBanner from '@/components/chat/TeamWorkerBanner.vue'
 import RecoverableModelBanner from '@/components/chat/RecoverableModelBanner.vue'
 import SkillIcon from '@/components/common/SkillIcon.vue'
 import ConversationSidebar from '@/components/chat/ConversationSidebar.vue'
+import GraphChatTabs from '@/components/agent-graph/GraphChatTabs.vue'
+import { useGraphChat } from '@/composables/agent-graph/useGraphChat'
 import DropdownMenu, { type DropdownMenuItem } from '@/components/common/DropdownMenu.vue'
 import { agentIconColor } from '@/utils/agentIconColor'
 import ChatInput from '@/components/chat/ChatInput.vue'
@@ -378,6 +396,8 @@ import GoalSetInlinePrompt from '@/components/goal/GoalSetInlinePrompt.vue'
 import GoalSystemLine from '@/components/goal/GoalSystemLine.vue'
 
 const ConversationGoalsControl = defineAsyncComponent(() => import('@/components/goal/ConversationGoalsControl.vue'))
+const GraphConversationList = defineAsyncComponent(() => import('@/components/agent-graph/GraphConversationList.vue'))
+const GraphChatPanel = defineAsyncComponent(() => import('@/components/agent-graph/GraphChatPanel.vue'))
 
 // ============ Talk Mode ============
 const showTalkMode = ref(false)
@@ -438,7 +458,10 @@ const router = useRouter()
 const route = useRoute()
 const { t } = useI18n()
 
-const agents = ref<Agent[]>(cachedAgents.length > 0 ? [...cachedAgents] : [])
+const graphChat = useGraphChat()
+const agentArea = ref<HTMLElement>()
+const agentScope = JSON.stringify([localStorage.getItem('userId'), localStorage.getItem('mc-workspace-id')])
+const agents = ref<Agent[]>(agentScope === cachedAgentScope ? [...cachedAgents] : [])
 const conversations = ref<Conversation[]>([])
 const selectedAgentId = ref<string | number>('')
 const currentConversationId = ref<string>('')
@@ -904,7 +927,8 @@ const chatTitle = useChatDocumentTitle({
   serverRunning: computed(() => currentTitleConversation.value?.streamStatus === 'running'),
 })
 
-const teamRunRouteQuery = computed(() => readTeamRunRouteQuery(route.query))
+const agentQuery = computed(() => graphChat.requested ? graphChat.agentQuery : route.query)
+const teamRunRouteQuery = computed(() => readTeamRunRouteQuery(agentQuery.value))
 const metadataWorkerRunId = computed(() => {
   for (let index = messages.value.length - 1; index >= 0; index -= 1) {
     const metadata = parseTeamMessageMetadata(messages.value[index])
@@ -939,7 +963,7 @@ const workerGuard = useWorkerConversationGuard({
   },
 })
 const workerRunContext = computed(() => workerGuard.context.value
-  ?? readLegacyWorkerRouteContext(currentConversationId.value, route.query))
+  ?? readLegacyWorkerRouteContext(currentConversationId.value, agentQuery.value))
 const workerConversationReadOnly = computed(() => workerGuard.readOnly.value)
 
 function workerTranscriptMessageParams() {
@@ -1187,9 +1211,20 @@ const eligibleModels = computed(() => {
 // ============ 生命周期 ============
 // Global shortcuts (Alt+K agents, Alt+N new chat) live in MainLayout so they
 // work from any page; this view reacts to the dispatched event when mounted.
+function startVisibleChat() {
+  if (graphChat.active) graphChat.picker = true
+  else newConversation()
+}
+
+function ownsAgentScope() {
+  return agentScope === JSON.stringify([localStorage.getItem('userId'), localStorage.getItem('mc-workspace-id')])
+}
+
 function handleChatShortcut(e: Event) {
+  if (route.path !== '/chat' || !ownsAgentScope()) return
   const action = (e as CustomEvent).detail as 'newChat' | undefined
   if (action === 'newChat') {
+    if (graphChat.active) return startVisibleChat()
     newConversation()
     nextTick(() => chatInputRef.value?.focus?.())
   }
@@ -1461,6 +1496,7 @@ onActivated(async () => {
 })
 
 watch(() => route.query, () => {
+  if (!ownsAgentScope() || graphChat.requested) return
   // If a fresh action arrives (e.g. user re-fires Alt+K via the URL while
   // the view is already alive), pick it up immediately.
   captureRouteAction()
@@ -1498,6 +1534,7 @@ watch(() => currentConversationId.value && !isEphemeralConversation(currentConve
 // this transition-to-idle refresh is what keeps the goal ring honest after
 // every turn against the persisted truth.
 watch(isGenerating, async (generating, wasGenerating) => {
+  if (wasGenerating && !generating && graphChat.active) graphChat.agentUnread = true
   if (wasGenerating && !generating
       && currentConversationId.value
       && !isEphemeralConversation(currentConversationId.value)) {
@@ -1619,7 +1656,10 @@ async function loadAgents() {
     // a confusing failure path. The admin Agents view passes no filter.
     const res: any = await agentApi.list({ enabled: true })
     agents.value = res.data || []
-    if (agents.value.length > 0) cachedAgents = [...agents.value]
+    if (agents.value.length > 0) {
+      cachedAgentScope = agentScope
+      cachedAgents = [...agents.value]
+    }
     // 只有在 URL 没有指定 agentId 且当前无选中时，才默认选第一个
     if (agents.value.length > 0 && !selectedAgentId.value && !route.query.agentId) {
       selectedAgentId.value = agents.value[0].id
@@ -1773,6 +1813,7 @@ async function refreshCurrentConversationMessages(
 }
 
 async function hydrateStateFromRoute() {
+  if (!ownsAgentScope() || graphChat.requested) return
   const { agentId, conversationId } = resolveRouteHydrationQuery({
     routeAgentId: route.query.agentId ? String(route.query.agentId) : '',
     routeConversationId: String(route.query.conversationId || ''),
@@ -1829,9 +1870,29 @@ async function hydrateStateFromRoute() {
   }
 }
 
-function syncRouteState() {
+watch([() => graphChat.feature, () => graphChat.requested], ([enabled, requested]) => {
+  if (enabled === false && requested) syncRouteState(true)
+}, { immediate: true })
+
+let agentScroll = 0
+let followAgent = false
+watch(() => graphChat.active, async active => {
+  const container = agentArea.value?.querySelector('.message-list')
+  if (!container) return
+  if (active) {
+    agentScroll = container.scrollTop
+    followAgent = container.scrollHeight - container.clientHeight - agentScroll < 50
+    headerMenuOpen.value = false
+  } else {
+    await nextTick()
+    container.scrollTop = followAgent ? container.scrollHeight : agentScroll
+  }
+})
+
+function syncRouteState(returnToAgent = false) {
+  if (route.path !== '/chat' || !ownsAgentScope() || (graphChat.requested && !returnToAgent)) return
   const query = buildChatRouteQuery({
-    currentQuery: route.query,
+    currentQuery: agentQuery.value,
     agentId: selectedAgentId.value ? String(selectedAgentId.value) : undefined,
     conversationId: currentConversationId.value || undefined,
   })
@@ -2268,6 +2329,7 @@ function stageSales(id: string, draft: string, created?: Agent) {
   if (!showSales.value) return
   if (created && String(created.id) === id && !agents.value.some(agent => String(agent.id) === id)) {
     agents.value.push(created)
+    cachedAgentScope = agentScope
     cachedAgents = [...agents.value]
   }
   const target = agents.value.find(agent => String(agent.id) === id)

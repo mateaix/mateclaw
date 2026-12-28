@@ -10,7 +10,7 @@
       </div>
       <div class="panel-header-actions">
         <button
-          v-if="(!collapsed || isMobile) && conversations.length > 0"
+          v-if="!workflow && (!collapsed || isMobile) && conversations.length > 0"
           class="panel-icon-btn"
           :class="{ active: selectMode }"
           @click="toggleSelectMode"
@@ -23,6 +23,7 @@
         </button>
       </div>
     </div>
+    <slot name="tabs" />
     <!-- Collapse toggle -->
     <button
       v-if="!isMobile"
@@ -34,7 +35,8 @@
       <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
     </button>
 
-    <div class="agent-selector">
+    <slot name="workflows" />
+    <div v-show="!workflow" class="agent-selector">
       <AgentPickerDialog
         block
         :model-value="selectedAgentId"
@@ -46,7 +48,7 @@
     </div>
 
     <div
-      v-if="(!collapsed || isMobile) && agentFilterOptions.length > 1"
+      v-if="!workflow && (!collapsed || isMobile) && agentFilterOptions.length > 1"
       class="conv-filter"
     >
       <select v-model="convAgentFilter" class="conv-filter-select">
@@ -55,7 +57,7 @@
       </select>
     </div>
 
-    <div class="conversation-list">
+    <div v-show="!workflow" class="conversation-list">
       <template v-for="group in groupedConversations" :key="group.label">
         <div v-if="!collapsed || isMobile" class="conv-group-title">{{ group.label }}</div>
         <McTooltip
@@ -155,7 +157,7 @@
       </div>
     </div>
 
-    <div v-if="selectMode && (!collapsed || isMobile)" class="conv-select-bar">
+    <div v-if="!workflow && selectMode && (!collapsed || isMobile)" class="conv-select-bar">
       <button class="conv-select-all" @click="toggleSelectAll">
         {{ allVisibleSelected ? t('chat.deselectAll') : t('chat.selectAll') }}
       </button>
@@ -171,7 +173,7 @@
 
     <!-- Conversation context menu (kebab). -->
     <DropdownMenu
-      :open="!!menuConv"
+      :open="!workflow && !!menuConv"
       :anchor="menuAnchor"
       :items="menuItems"
       @select="onMenuSelect"
@@ -211,6 +213,7 @@ function convGoalStatus(cid: string): string | null {
 }
 
 const props = defineProps<{
+  workflow?: boolean
   conversations: Conversation[]
   currentConversationId: string
   agents: Agent[]
