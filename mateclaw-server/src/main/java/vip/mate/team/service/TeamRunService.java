@@ -189,6 +189,12 @@ public class TeamRunService {
         return new RunPage(items, hasMore && last != null ? encodeCursor(last) : null);
     }
 
+    public List<TeamRunView.Entry> rosterEntries(Long workspaceId) {
+        return summaryViews(runMapper.rosterRuns(workspaceId)).stream().map(TeamRunView::getEntry)
+                .filter(entry -> !entry.attention().isEmpty() || !entry.retrying().isEmpty() || entry.hasConclusion())
+                .toList();
+    }
+
     private List<TeamRunView> summaryViews(List<TeamRunEntity> runs) {
         Map<Long, List<TeamTaskEntity>> tasksByRun = summaryTasks(runs);
         return runs.stream().map(run -> {

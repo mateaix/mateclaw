@@ -265,6 +265,9 @@ export default {
     hireAndAssign: 'Hire and assign',
     assignEmployee: 'Confirm assignment',
     recovery: {
+      conclusion: 'Conclusion ready',
+      viewCard: 'Open progress card',
+      reloadProgress: 'Reload team progress',
       progress: 'Recovery progress',
       action: 'Your action is needed',
       adminAction: 'Waiting for an administrator',

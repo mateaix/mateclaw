@@ -34,6 +34,12 @@ public class TeamRunController {
     private final TeamRunApplicationService applicationService;
     private final TeamEventChannel eventChannel;
 
+    @GetMapping("/team-runs/roster")
+    @RequireWorkspaceRole("viewer")
+    public R<List<TeamRunView.Entry>> roster(@RequestHeader(value = "X-Workspace-Id", required = false) Long workspaceId) {
+        return R.ok(runService.rosterEntries(workspaceId(workspaceId)));
+    }
+
     @Operation(summary = "Get team run")
     @GetMapping("/team-runs/{runId}")
     @RequireWorkspaceRole("viewer")

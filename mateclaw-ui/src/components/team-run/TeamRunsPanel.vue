@@ -37,22 +37,23 @@ const { t } = useI18n()
     </div>
     <div v-else-if="runs.length === 0" class="runs-panel__state">{{ t('teamRuns.empty') }}</div>
     <div v-else class="runs-panel__list">
-      <button
-        v-for="run in runs"
-        :key="run.id"
-        data-team-run-row
-        type="button"
-        class="run-row"
-        :class="{ 'is-selected': selectedRunId === run.id }"
-        @click="emit('select-run', run)"
-      >
-        <span class="run-row__copy">
-          <strong>{{ run.title }}</strong>
-          <span>{{ run.objective }}</span>
-          <TeamRunStatus :status="run.status" :started-at="run.startedAt" :completed-at="run.completedAt" show-duration />
-        </span>
-        <TeamRunProgress :progress="run.progress" compact />
-      </button>
+      <div v-for="run in runs" :key="run.id" class="run-record" :class="{ 'with-entry': $slots.entry }">
+        <button
+          data-team-run-row
+          type="button"
+          class="run-row"
+          :class="{ 'is-selected': selectedRunId === run.id }"
+          @click="emit('select-run', run)"
+        >
+          <span class="run-row__copy">
+            <strong>{{ run.title }}</strong>
+            <span>{{ run.objective }}</span>
+            <TeamRunStatus :status="run.status" :started-at="run.startedAt" :completed-at="run.completedAt" show-duration />
+          </span>
+          <TeamRunProgress :progress="run.progress" compact />
+        </button>
+        <slot name="entry" :run="run" />
+      </div>
     </div>
     <p v-if="error && runs.length > 0" class="runs-panel__stale">{{ t('teamRuns.loadError') }}</p>
     <button v-if="hasMore" data-team-runs-load-more type="button" class="runs-panel__more" :disabled="loadingMore" @click="emit('load-more')">
@@ -67,6 +68,9 @@ const { t } = useI18n()
 .runs-panel__header h2 { margin: 0; color: var(--mc-text-primary); font-size: 14px; }
 .runs-panel__refresh { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid var(--mc-border); border-radius: 6px; background: var(--mc-bg-elevated); color: var(--mc-text-secondary); cursor: pointer; }
 .runs-panel__list { display: grid; gap: 6px; padding-top: 10px; }
+.run-record.with-entry { border: 1px solid var(--mc-border); border-radius: 8px; overflow: hidden; }
+.run-record.with-entry .run-row { border-width: 0 0 0 3px; border-radius: 0; }
+.run-record.with-entry :deep(.entry-link) { padding: 5px 12px 8px 15px; }
 .run-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; min-height: 72px; padding: 11px 12px; border: 1px solid var(--mc-border); border-left: 3px solid #718096; border-radius: 8px; background: var(--mc-bg-elevated); color: inherit; cursor: pointer; text-align: left; letter-spacing: 0; }
 .run-row:hover, .run-row.is-selected { border-left-color: #16835b; background: rgba(27, 143, 104, 0.055); }
 .run-row:focus-visible, .runs-panel__refresh:focus-visible { outline: 2px solid #16835b; outline-offset: 2px; }

@@ -1,5 +1,6 @@
 // Run against a disposable workspace with the board template, three reusable members,
 // an active model, and a login response in MATECLAW_TEST_AUTH. Requires Playwright.
+// Pass --entry to verify team entry and history links throughout recovery.
 // Pass --reentry to also reload and reopen the recovered run from task history.
 // Pass --recovery to interrupt one board member and resume from a partial conclusion.
 // Pass --staffing to cover both staffing choices, replay and dispatch confirmation.
@@ -47,7 +48,31 @@ async function staffFromCard(page, teamId, headers) {
   console.log('Existing employee assigned, vacant role hired, duplicate requests replayed, dispatch confirmed.')
 }
 
-async function recoverFromCard(page, teamId, headers, reentry) {
+async function openProgressEntry(page, teamId, runId, state, fromHistory) {
+  await page.goto('/agents?filter=teams')
+  const team = page.locator('article.team-entry').filter({ has: page.locator(`a[href*="teamId=${teamId}"]`) })
+  const link = team.locator(`[data-progress-link="${runId}"]`)
+  await link.getByText(state, { exact: false }).waitFor()
+  if (state !== '已有结论') assert.match(await link.innerText(), /乙/)
+  await capture(team, 'board-entry-' + ({ '需要你处理': 'action', '重试中': 'retry', '已有结论': 'result' })[state] + '.png')
+  if (fromHistory) {
+    await team.getByRole('button', { name: '任务记录', exact: true }).click()
+    await team.locator('[data-team-run-row]').waitFor()
+    await link.getByText(state, { exact: false }).waitFor()
+    await capture(team, 'board-history-' + (state === '已有结论' ? 'result' : 'retry') + '.png')
+  }
+  await link.click()
+  const card = page.locator(`[data-run-card="${runId}"]`)
+  await card.locator('[data-team-run-toggle][aria-expanded="true"]').waitFor()
+  await page.waitForFunction(id => {
+    const target = document.querySelector(`[data-run-card="${id}"]`)
+    const box = target?.getBoundingClientRect()
+    return document.activeElement === target && box && box.height > 0 && box.top < innerHeight && box.bottom > 0
+  }, runId)
+  assert.equal(new URL(page.url()).searchParams.get('historyRunId'), runId)
+}
+
+async function recoverFromCard(page, teamId, headers, reentry, entry) {
   const partial = page.locator('.run-card.is-partial')
   const confirm = page.locator('.run-card:not(:has(.staffing))').getByRole('button', { name: '确认派发', exact: true })
   await partial.or(confirm).first().waitFor({ timeout: 900000 })
@@ -63,9 +88,10 @@ async function recoverFromCard(page, teamId, headers, reentry) {
   const done = before.find(item => item.task.status === 'completed').task
   const failed = before.find(item => item.task.status === 'failed').task
   assert.match(done.result, /100/)
+  if (entry) await openProgressEntry(page, teamId, failed.runId, '需要你处理', false)
   await row.getByRole('textbox').fill('乙活动的材料费确认为35元。请用此金额加上场地费核算。')
   if (reentry) await partial.locator('[data-recovery-progress]').getByText('需要你处理', { exact: true }).waitFor()
-  await capture(partial, reentry ? 'board-reentry-interrupted.png' : 'board-recovery.png')
+  if (!entry) await capture(partial, reentry ? 'board-reentry-interrupted.png' : 'board-recovery.png')
   const posted = page.waitForResponse(res => res.url().endsWith('/recover') && res.request().method() === 'POST')
   await row.getByRole('button', { name: '补充并重试' }).click()
   const response = await posted
@@ -83,15 +109,19 @@ async function recoverFromCard(page, teamId, headers, reentry) {
     }
     await page.reload()
     await verifyRetry()
-    await page.goto('/agents?filter=teams')
-    const team = page.locator('article.team-entry').filter({ has: page.locator(`a[href*="teamId=${teamId}"]`) })
-    await team.getByRole('button', { name: '任务记录', exact: true }).click()
-    await team.locator('[data-team-run-row]').click()
-    await team.getByRole('link', { name: '回到任务对话' }).click()
+    if (entry) {
+      await openProgressEntry(page, teamId, failed.runId, '重试中', true)
+    } else {
+      await page.goto('/agents?filter=teams')
+      const team = page.locator('article.team-entry').filter({ has: page.locator(`a[href*="teamId=${teamId}"]`) })
+      await team.getByRole('button', { name: '任务记录', exact: true }).click()
+      await team.locator('[data-team-run-row]').click()
+      await team.getByRole('link', { name: '回到任务对话' }).click()
+    }
     await verifyRetry()
     assert.equal(new URL(page.url()).searchParams.get('historyRunId'), failed.runId)
     await page.locator('textarea:visible').last().waitFor()
-    await capture(page.locator('.run-card.is-running'), 'board-reentry-progress.png')
+    if (!entry) await capture(page.locator('.run-card.is-running'), 'board-reentry-progress.png')
     console.log('Verified completed and retrying members after reload and re-entry.')
   }
   return async () => {
@@ -126,7 +156,8 @@ async function main() {
     const teamId = new URL(page.url()).searchParams.get('teamId')
     assert.ok(teamId, 'Created team ID')
     const input = page.locator('textarea:visible').last()
-    const reentry = process.argv.includes('--reentry')
+    const entry = process.argv.includes('--entry')
+    const reentry = entry || process.argv.includes('--reentry')
     const recovery = reentry || process.argv.includes('--recovery')
     const staffing = process.argv.includes('--staffing')
     const headers = {
@@ -141,7 +172,7 @@ async function main() {
     await input.press('Enter')
     await page.locator('[data-team-run-toggle]').first().waitFor({ timeout: 360000 })
     console.log('Progress visible', await page.locator('[data-team-run-toggle]').first().innerText())
-    const verifyRecovery = recovery ? await recoverFromCard(page, teamId, headers, reentry) : null
+    const verifyRecovery = recovery ? await recoverFromCard(page, teamId, headers, reentry, entry) : null
     if (staffing) await staffFromCard(page, teamId, headers)
     await page.locator('.run-card.is-completed [data-team-run-outcome-preview]').waitFor({ timeout: 900000 })
     await page.goto('/agents?filter=teams')
@@ -174,7 +205,11 @@ async function main() {
     assert.equal(await team.locator('[data-team-run-outcome] header span').innerText(), '综合结论')
     if (verifyRecovery) {
       await verifyRecovery()
-      await capture(team, reentry ? 'board-reentry-history.png' : 'board-recovery-history.png')
+      if (!entry) await capture(team, reentry ? 'board-reentry-history.png' : 'board-recovery-history.png')
+    }
+    if (entry) {
+      await openProgressEntry(page, teamId, tasks[0].task.runId, '已有结论', true)
+      assert.match(await page.locator('.run-card.is-completed [data-team-run-outcome]').innerText(), /80/)
     }
     if (staffing) await capture(team, 'board-staffing-history.png')
     console.log('Recovered from task history', teamId, conclusion, results)

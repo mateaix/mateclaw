@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { teamApi, type TeamVO, type TeamRun } from '@/api'
+import { teamApi, teamRunApi, type TeamRunEntry, type TeamVO, type TeamRun } from '@/api'
 import { useTeamRunHistory } from '@/composables/useTeamRunHistory'
 import TeamRunStatus from '@/components/team-run/TeamRunStatus.vue'
 import TeamRunProgress from '@/components/team-run/TeamRunProgress.vue'
 import TeamRunDeliverySummary from '@/components/team-run/TeamRunDeliverySummary.vue'
 import TeamTemplatePicker from './TeamTemplatePicker.vue'
+import { getActivePinia } from 'pinia'
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore'
+import TeamRunEntryLink from '@/components/team-run/TeamRunEntryLink.vue'
 import TeamRunsPanel from '@/components/team-run/TeamRunsPanel.vue'
 
 const props = defineProps<{
@@ -26,6 +29,36 @@ const matches = computed(() => {
   const term = props.search.trim().toLocaleLowerCase()
   return teams.value.filter(({ team }) => [team.name, team.description].some(text => text?.toLocaleLowerCase().includes(term)))
 })
+
+const workspace = getActivePinia() ? useWorkspaceStore() : undefined
+const canAct = computed(() => workspace?.isAtLeast('admin') === true)
+const entries = ref<TeamRunEntry[]>([])
+const entryError = ref(false)
+const entriesByTeam = computed(() => {
+  const grouped = new Map<string, TeamRunEntry[]>()
+  for (const entry of entries.value) {
+    if (!entry.leadConversationId) continue
+    if (!grouped.has(entry.teamId)) grouped.set(entry.teamId, [])
+    grouped.get(entry.teamId)!.push(entry)
+  }
+  const priority = (entry: TeamRunEntry) => entry.attention.length ? 0 : entry.retrying.length ? 1 : 2
+  for (const group of grouped.values()) group.sort((a, b) => priority(a) - priority(b))
+  return grouped
+})
+let refreshingEntries = false
+let refreshTimer: ReturnType<typeof setInterval> | undefined
+async function refreshEntries() {
+  if (refreshingEntries || document.hidden) return
+  refreshingEntries = true
+  try {
+    entries.value = (await teamRunApi.roster()).data
+    entryError.value = false
+  } catch {
+    entryError.value = true
+  } finally {
+    refreshingEntries = false
+  }
+}
 
 async function load() {
   loading.value = true
@@ -55,7 +88,16 @@ function openRun(run: TeamRun) {
   void history.ensureSelectedRunDetail(run.id, null)
 }
 
-onMounted(load)
+onMounted(() => {
+  void load()
+  void refreshEntries()
+  refreshTimer = setInterval(refreshEntries, 15000)
+  document.addEventListener('visibilitychange', refreshEntries)
+})
+onBeforeUnmount(() => {
+  clearInterval(refreshTimer)
+  document.removeEventListener('visibilitychange', refreshEntries)
+})
 </script>
 
 <template>
@@ -67,6 +109,7 @@ onMounted(load)
   </p>
   <p v-else-if="!matches.length" role="status">{{ t('teams.noMatches') }}</p>
   <div v-else class="teams-grid">
+    <button v-if="entryError" class="history-link" @click="refreshEntries">{{ t('teamRuns.recovery.reloadProgress') }}</button>
     <article v-for="{ team } in matches" :key="team.id" class="team-entry mc-surface-card" :class="{ expanded: expanded === team.id }">
       <h3>{{ team.name }}</h3>
       <p v-if="team.description">{{ team.description }}</p>
@@ -80,9 +123,20 @@ onMounted(load)
           {{ t('teams.taskHistory') }}
         </button>
       </div>
+      <div v-if="expanded !== team.id && entriesByTeam.get(team.id)?.length" class="entry-progress">
+        <TeamRunEntryLink v-for="entry in entriesByTeam.get(team.id)?.slice(0, 3)" :key="entry.id" :entry="entry" :can-act="canAct" show-title />
+        <details v-if="(entriesByTeam.get(team.id)?.length || 0) > 3">
+          <summary>{{ t('teamRuns.loadMore') }}</summary>
+          <TeamRunEntryLink v-for="entry in entriesByTeam.get(team.id)?.slice(3)" :key="entry.id" :entry="entry" :can-act="canAct" show-title />
+        </details>
+      </div>
       <TeamRunsPanel v-if="expanded === team.id && !history.selectedRun.value" :runs="history.runs.value" :error="history.error.value" :selected-run-id="history.selectedRunId.value"
         :loading="history.loading.value" :has-more="!!history.nextCursor.value" :loading-more="history.loadingMore.value"
-        @refresh="history.refresh" @load-more="history.loadMore" @select-run="openRun" />
+        @refresh="history.refresh" @load-more="history.loadMore" @select-run="openRun">
+        <template #entry="{ run }">
+          <TeamRunEntryLink v-if="run.entry?.leadConversationId" :entry="run.entry" :can-act="canAct" />
+        </template>
+      </TeamRunsPanel>
       <template v-if="expanded === team.id && history.selectedRun.value">
         <button class="history-link back-link" @click="history.select(null)">← {{ t('teams.taskHistory') }}</button>
         <p v-if="history.detailLoading.value" role="status">{{ t('teamRuns.loading') }}</p>
@@ -115,6 +169,7 @@ onMounted(load)
 .teams-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); align-items: start; gap: 16px; }
 .team-entry { display: grid; gap: 12px; padding: 20px; min-width: 0; }
 .team-entry.expanded { grid-column: 1 / -1; }
+.entry-progress { border-top: 1px solid var(--mc-border-light); }
 .run-result { max-width: 80ch; }
 .run-result h4 { margin: 6px 0; }
 .run-result details { font-size: 13px; }

@@ -1,6 +1,7 @@
 package vip.mate.team.model;
 
 import java.time.LocalDateTime;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 /** Stable read projection for a team run and its tasks. */
@@ -44,6 +45,32 @@ public record TeamRunView(
                 createTime, updateTime, "full", null, List.of(), List.of(), List.of(), null, null,
                 progress, tasks);
     }
+
+    /** The same lightweight entry is used by the team roster and paginated history. */
+    public Entry getEntry() {
+        var attention = new LinkedHashSet<String>();
+        var retrying = new LinkedHashSet<String>();
+        if (!TeamRunStatus.CANCELLED.equals(status) && !TeamRunStatus.COMPLETED.equals(status)) {
+            for (var member : contributions) {
+                if (TeamTaskStatus.RETRYABLE.contains(member.status())) attention.add(member.subject());
+                if (member.recovered() && (TeamTaskStatus.PENDING.equals(member.status())
+                        || TeamTaskStatus.IN_PROGRESS.equals(member.status()))) retrying.add(member.subject());
+            }
+            for (var item : attentionItems) {
+                if ("action".equals(item.severity())) {
+                    String subject = contributions.stream().filter(member -> member.taskId().equals(item.taskId()))
+                            .map(MemberContribution::subject).findFirst().orElse(item.message());
+                    attention.add(subject);
+                }
+            }
+        }
+        return new Entry(id, teamId, leadAgentId, leadConversationId, title, status,
+                List.copyOf(attention), List.copyOf(retrying), finalSummary != null && !finalSummary.isBlank());
+    }
+
+    public record Entry(Long id, Long teamId, Long leadAgentId, String leadConversationId,
+                        String title, String status, List<String> attention, List<String> retrying,
+                        boolean hasConclusion) {}
 
     public record Progress(int total, int done, int failed, int inReview, int percent) {
     }

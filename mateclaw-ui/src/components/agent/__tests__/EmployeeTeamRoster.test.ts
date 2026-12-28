@@ -15,8 +15,10 @@ it('starts a review with the selected team and recovers its saved conclusion on 
     progress: { total: 2, done: 2, failed: 0, inReview: 0, percent: 100 },
   }
   vi.spyOn(teamApi, 'list').mockResolvedValue({ data: [{ team }] } as never)
+  const entry = { ...run, leadAgentId: team.leadAgentId, leadConversationId: 'original-lead', attention: [], retrying: [], hasConclusion: true }
+  vi.spyOn(teamRunApi, 'roster').mockResolvedValue({ data: [entry] } as never)
   const list = vi.spyOn(teamRunApi, 'listByTeamPage').mockResolvedValue({
-    data: { items: [run], nextCursor: null },
+    data: { items: [{ ...run, entry }], nextCursor: null },
   } as never)
   vi.spyOn(teamRunApi, 'get').mockResolvedValue({ data: { ...run, finalSummary: '建议先灰度。' } } as never)
   const router = createRouter({ history: createMemoryHistory(), routes: [
@@ -33,9 +35,17 @@ it('starts a review with the selected team and recovers its saved conclusion on 
     expect(router.resolve(link.getAttribute('href')!).query).toEqual({
       teamId: team.id, agentId: '10', action: 'newChat',
     })
+    const cardQuery = { teamId: team.id, agentId: team.leadAgentId, conversationId: 'original-lead', historyRunId: run.id }
+    const checkEntry = () => {
+      const entryLink = host.querySelector('a[data-progress-link]')!
+      expect(entryLink.textContent).toContain('已有结论')
+      expect(router.resolve(entryLink.getAttribute('href')!).query).toEqual(cardQuery)
+    }
+    checkEntry()
     expect(list).not.toHaveBeenCalled()
     host.querySelector('button')!.click()
-    await vi.waitFor(() => expect(host.textContent).toContain('上线评审'))
+    await vi.waitFor(() => expect(host.querySelector('[data-team-run-row]')).not.toBeNull())
+    checkEntry()
     host.querySelector<HTMLButtonElement>('[data-team-run-row]')!.click()
     await vi.waitFor(() => expect(host.textContent).toContain('建议先灰度。'))
   } finally {

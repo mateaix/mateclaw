@@ -1198,9 +1198,21 @@ export interface TeamRunContribution { recovered?: boolean; taskId: string; agen
 export interface TeamRunAttentionItem { id: string; type: string; severity: string; priority: number; taskId: string | null; message: string; createdAt: string | null }
 export interface TeamRunLiveness { state: TeamRunLivenessState; lastActivityAt: string | null }
 export interface TeamRunMetrics { durationSeconds: number | null; totalTasks: number; completedTasks: number; failedTasks: number; deliverableCount: number }
+export interface TeamRunEntry {
+  id: string
+  teamId: string
+  leadAgentId: string
+  leadConversationId: string
+  title: string
+  status: TeamRunStatus
+  attention: string[]
+  retrying: string[]
+  hasConclusion: boolean
+}
 export interface TeamRunPage { items: TeamRun[]; nextCursor: string | null }
 
 export interface TeamRun {
+  entry?: TeamRunEntry
   id: string
   teamId: string
   workspaceId: string
@@ -1238,6 +1250,7 @@ export interface TeamStaffingOptions {
 }
 
 export const teamRunApi = {
+  roster: () => http.get<unknown, { data: TeamRunEntry[] }>('/team-runs/roster', { timeout: TEAM_RUN_READ_TIMEOUT_MS }),
   staffing: (runId: string, subject: string) =>
     http.get<TeamStaffingOptions>(`/team-runs/${runId}/staffing`, { params: { subject } }),
   assign: (runId: string, subject: string, employee: string, requestId: string) =>

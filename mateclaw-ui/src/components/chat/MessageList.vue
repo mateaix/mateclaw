@@ -7,7 +7,7 @@
   >
     <div ref="contentRef" class="message-list-content">
       <!-- 空状态 -->
-      <div v-if="messages.length === 0 && !loading" class="empty-state">
+      <div v-if="messages.length === 0 && !loading && !teamRuns?.length" class="empty-state">
         <slot name="empty" :title="title" :subtitle="subtitle" :suggestions="suggestions">
           <div class="welcome-screen">
             <div class="welcome-logo">
@@ -52,7 +52,8 @@
         </div>
 
         <template v-for="item in timelineItems" :key="item.key">
-          <div v-if="item.type === 'team-run'" class="team-run-timeline-item">
+          <div v-if="item.type === 'team-run'" class="team-run-timeline-item" :data-run-card="item.run.id"
+            :ref="item.run.id === focusRunId ? setFocusCard : undefined" tabindex="-1">
             <TeamRunCard
               :run="item.run"
               :member-names="teamMemberNames"
@@ -191,6 +192,7 @@ interface Props {
   /** Canonical run projections. Omit to preserve the legacy message-only view. */
   teamMemberNames?: ReadonlyMap<string, string>
   teamRuns?: TeamRun[]
+  focusRunId?: string
   expandedTeamRunId?: string | null
   selectedTeamTaskId?: string | null
   teamRunsHasMore?: boolean
@@ -242,6 +244,17 @@ const timelineItems = computed<TeamRunTimelineItem[]>(() => {
 
 const salesRequests = computed(() => reportRequests(props.messages))
 
+const focusCard = ref<HTMLElement | null>(null)
+function setFocusCard(element: unknown) {
+  focusCard.value = element instanceof HTMLElement ? element : null
+}
+watch(focusCard, target => {
+  if (!target) return
+  stopScroll()
+  target.focus({ preventScroll: true })
+  target.scrollIntoView({ block: 'start' })
+}, { flush: 'post' })
+
 // 判断消息是否为压缩摘要
 const isCompressionSummary = (msg: Message) => {
   if (msg.role !== 'system') return false
@@ -268,7 +281,7 @@ const isTeamAnnounce = (msg: Message) => {
 }
 
 // 智能滚动
-const { scrollRef, contentRef, isAtBottom, escapedFromLock, scrollToBottom, resetLock } = useStickToBottom({
+const { scrollRef, contentRef, isAtBottom, escapedFromLock, scrollToBottom, resetLock, stopScroll } = useStickToBottom({
   enabled: props.autoScroll,
   offset: 70,
   smooth: true,

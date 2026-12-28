@@ -109,6 +109,8 @@ Select **Assign** on the chat progress card to see the roles and responsibilitie
 
 If a member fails or times out, the progress card shows the member, task, and reason. A workspace administrator can select **Retry this task** or enter the missing information and select **Resume with information**. The member receives the original assignment with the additional information. Completed contributions remain available alongside the updated conclusion in the team’s task history. After a refresh, or when you select **Return to task conversation** in task history, the card shows which members have finished, which assignments are retrying, and whether anyone needs to act.
 
+The team entry lists assignments needing attention, retries in progress, and the latest completed conclusion. Select an entry to focus its progress card in the original conversation. Task history provides the same shortcut for earlier runs.
+
 ---
 
 ## Core concepts
