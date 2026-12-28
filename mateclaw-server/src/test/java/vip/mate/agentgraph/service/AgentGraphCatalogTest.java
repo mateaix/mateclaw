@@ -55,7 +55,9 @@ import static org.mockito.Mockito.verifyNoInteractions;
         "spring.datasource.url=jdbc:h2:mem:${random.uuid};MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1",
         "mateclaw.workspace.sandbox-root=target/agentgraph-test/${random.uuid}",
         "spring.ai.dashscope.api-key=test-key",
-        "mateclaw.agent-graph.enabled=true"
+        "mateclaw.agent-graph.enabled=true",
+        "mateclaw.agent-graph.chat-enabled=false",
+        "mateclaw.agent-graph.open-api.enabled=false"
 })
 class AgentGraphCatalogTest {
     private static final String API = "/agent-graphs";
