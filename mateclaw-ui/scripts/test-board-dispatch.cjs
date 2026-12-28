@@ -1,5 +1,6 @@
 // Run against a disposable workspace with the board template, three reusable members,
 // an active model, and a login response in MATECLAW_TEST_AUTH. Requires Playwright.
+// Pass --model-queue with a real provider holding the first worker stream beyond the default 120s admission limit.
 // Pass --inline to retry on the team roster, then supply missing input from history.
 // Pass --entry to verify team entry and history links throughout recovery.
 // Pass --reentry to also reload and reopen the recovered run from task history.
@@ -255,6 +256,99 @@ async function recoverInline(page, teamId, headers) {
   }
 }
 
+async function verifyModelQueue(chat, teamId, headers) {
+  const read = async suffix => (await (await chat.request.get(`/api/v1/teams/${teamId}/tasks${suffix}`, { headers })).json()).data
+  const rosterTab = await chat.context().newPage()
+  const historyTab = await chat.context().newPage()
+  try {
+    const card = chat.locator('[data-run-card]').first()
+    const runId = await card.getAttribute('data-run-card')
+    const confirm = card.getByRole('button', { name: '确认派发', exact: true })
+    const teamOn = tab => tab.locator('article.team-entry').filter({ has: tab.locator(`a[href*="teamId=${teamId}"]`) })
+    await Promise.all([rosterTab, historyTab].map(tab => tab.goto('/agents?filter=teams')))
+    const roster = teamOn(rosterTab)
+    const history = teamOn(historyTab)
+    await history.getByRole('button', { name: '任务记录', exact: true }).click()
+    const queued = card.locator('[data-member-activity="queued"]').first()
+    await queued.or(confirm).first().waitFor({ timeout: 360000 })
+    if (await confirm.isVisible()) await confirm.click()
+    await queued.waitFor({ timeout: 360000 })
+    const surfaces = [card, roster, history]
+    // Both workers can initially queue behind the lead. Record the identities actually
+    // displayed on each surface, then match the timed-out worker against all three.
+    const observed = await Promise.all(surfaces.map(async (surface, index) => {
+      const row = surface.locator('[data-member-activity="queued"]').first()
+      await row.waitFor({ timeout: 360000 })
+      await capture(surface, `board-model-queued-${index}.png`)
+      return surface.evaluateHandle(root => {
+        const members = new Map()
+        const collect = () => {
+          for (const el of root.querySelectorAll('[data-member-activity="queued"]')) {
+            if (el.textContent.includes('模型排队中') && el.textContent.includes('无需处理')) members.set(el.dataset.taskId, el.textContent)
+          }
+        }
+        collect()
+        const observer = new MutationObserver(collect)
+        observer.observe(root, { childList: true, subtree: true, characterData: true })
+        return { members, observer }
+      })
+    }))
+    const timedOut = card.locator('[data-member-activity="interrupted"]').filter({ hasText: '等待模型超时' })
+    await timedOut.waitFor({ timeout: 360000 })
+    const taskId = await timedOut.getAttribute('data-task-id')
+    const member = (await read(`/${taskId}`)).task.assigneeName
+    assert.ok(member, 'The queued task must have a named assignee')
+    for (const handle of observed) {
+      const queueText = await handle.evaluate(({ members, observer }, id) => {
+        observer.disconnect()
+        return members.get(id)
+      }, taskId)
+      assert.ok(queueText?.includes(member), 'The timed-out employee must first appear by name in all three queues')
+      await handle.dispose()
+    }
+    async function expectState(state, text, screenshot) {
+      await Promise.all(surfaces.map(async (surface, index) => {
+        const row = surface.locator(`[data-task-id="${taskId}"][data-member-activity="${state}"]`)
+        await row.getByText(text, { exact: false }).waitFor({ timeout: 360000 })
+        assert.ok((await row.innerText()).includes(member))
+        assert.match(await row.innerText(), state === 'interrupted' ? /需要你处理/ : /无需处理/)
+        await capture(surface, `board-model-${screenshot}-${index}.png`)
+      }))
+    }
+    await expectState('interrupted', '等待模型超时', 'timeout')
+    await card.locator('.is-partial').waitFor({ timeout: 900000 })
+    const tasks = await read('')
+    assert.equal(tasks.length, 2)
+    const failed = tasks.find(row => row.task.id === taskId).task
+    const sibling = tasks.find(row => row.task.id !== taskId).task
+    assert.equal(failed.reason, 'MODEL_QUEUE_TIMEOUT')
+    assert.equal(sibling.status, 'completed')
+    const initialEvents = await read(`/${taskId}/events`)
+    assertDispatchTimeline(initialEvents, ['dispatched', 'failed'], taskId)
+    const failure = initialEvents.find(event => event.eventType === 'failed')
+    assert.equal(failure.detail, 'MODEL_QUEUE_TIMEOUT')
+    const elapsed = Date.parse(failure.createTime) - Date.parse(initialEvents.find(event => event.eventType === 'dispatched').createTime)
+    assert.ok(elapsed >= 119500 && elapsed <= 140000, `Expected a 120s model queue timeout, got ${elapsed}ms`)
+    await history.getByRole('button', { name: '需要你处理 · ' + failed.subject, exact: true }).click()
+    const posted = historyTab.waitForResponse(r => r.url().endsWith(`/tasks/${taskId}/recover`) && r.request().method() === 'POST')
+    await history.getByRole('button', { name: '仅重试此任务', exact: true }).click()
+    const res = await posted
+    assert.equal((await res.json()).code, 200)
+    const replay = await historyTab.request.post(res.url(), { headers, data: res.request().postDataJSON() })
+    assert.notEqual((await replay.json()).code, 200)
+    await expectState('retrying', '等待模型超时', 'retry')
+    await Promise.all([roster, history].map(surface => surface.locator(`[data-progress-link="${runId}"]`)
+      .getByText('已有结论').waitFor({ timeout: 900000 })))
+    await card.locator('.is-completed').waitFor()
+    assertDispatchTimeline(await read(`/${taskId}/events`), ['dispatched', 'failed', 'retried:user', 'dispatched', 'completed'], taskId)
+    assertDispatchTimeline(await read(`/${sibling.id}/events`), ['dispatched', 'completed'], sibling.id)
+    const retained = (await read('')).find(row => row.task.id === sibling.id).task
+    for (const key of ['result', 'conversationId', 'updateTime']) assert.equal(retained[key], sibling[key])
+  } finally {
+    await Promise.all([rosterTab.close(), historyTab.close()])
+  }
+}
+
 async function main() {
   const auth = JSON.parse(fs.readFileSync(process.env.MATECLAW_TEST_AUTH, 'utf8'))
   const base = process.env.MATECLAW_TEST_URL || 'http://localhost:5173'
@@ -277,6 +371,7 @@ async function main() {
     const teamId = new URL(page.url()).searchParams.get('teamId')
     assert.ok(teamId, 'Created team ID')
     const input = page.locator('textarea:visible').last()
+    const modelQueue = process.argv.includes('--model-queue')
     const inline = process.argv.includes('--inline')
     const entry = process.argv.includes('--entry')
     const reentry = entry || process.argv.includes('--reentry')
@@ -287,7 +382,9 @@ async function main() {
       Authorization: 'Bearer ' + auth.token,
       'X-Workspace-Id': process.env.MATECLAW_TEST_WORKSPACE || '1',
     }
-    await input.fill(recovery
+    await input.fill(modelQueue
+      ? '董事会预算上限90元。请为通用助手分派甲活动预算核算（场地60元、材料40元），为推理分析师分派乙活动预算核算（场地45元、材料35元）。给两位成员的任务说明都写清完整背景：甲场地60元加材料40元，乙场地45元加材料35元，预算上限90元。每位成员只需报告自己负责的一项的总额与是否达标，不需要对方的信息；两人的独立任务均可立即完成。最终比较由负责人汇总。直接派发。如果有成员模型排队超时，保留失败状态并等待我手动重试该项，负责人不要代我重试。'
+      : recovery
       ? '董事会预算上限90元，需在甲乙活动中选一项。立即分派两项独立任务：通用助手核算甲（场地60元、材料40元）；推理分析师核算乙（场地45元，材料费暂缺，必须等我提供，不得估算）。两项负责人已确定，请立即派发。请在乙任务指令中要求成员使用 team_tasks 的 blocker 评论报告缺少材料费并停止，等待我从进度卡补充。甲正常完成。最终请推荐唯一符合预算的活动。'
       : staffing
       ? '董事会需在两场活动中选择一场，预算上限90元。请建立两项独立分工：“核算甲活动”和“核算乙活动”。甲活动场地60元、材料40元；乙活动场地45元、材料35元。甲须由活动预算复核员核算，乙须由乙活动成本专员核算，这两个岗位都空缺。两位负责人均由我在进度卡选择，请保留缺口，把各自的费用数据写进岗位职责。派发前还需要我在卡片确认。核算完请推荐唯一符合预算的活动。'
@@ -295,6 +392,7 @@ async function main() {
     await input.press('Enter')
     await page.locator('[data-team-run-toggle]').first().waitFor({ timeout: 360000 })
     console.log('Progress visible', await page.locator('[data-team-run-toggle]').first().innerText())
+    if (modelQueue) await verifyModelQueue(page, teamId, headers)
     if (inline) await recoverInline(page, teamId, headers)
     const verifyRecovery = recovery && !inline ? await recoverFromCard(page, teamId, headers, reentry, entry) : null
     if (staffing) await staffBoard(page, teamId, headers, staffingEntry)

@@ -49,7 +49,7 @@ async function recover() {
 <template>
   <section class="recovery" :aria-label="t('teamRuns.recovery.title')">
     <strong>{{ name || t('teamRuns.recovery.member') }} · {{ task.subject }}</strong>
-    <span>{{ task.reason || t('teamRuns.recovery.' + task.status) }}</span>
+    <span>{{ task.reason === 'MODEL_QUEUE_TIMEOUT' ? t('teamRuns.activity.timeout') : task.reason || t('teamRuns.recovery.' + task.status) }}</span>
     <span v-if="sent" role="status">{{ t('teamRuns.recovery.sent') }}</span>
     <form v-else-if="canRecover && revision != null" @submit.prevent="recover">
       <input v-model="information" maxlength="2000" :aria-label="t('teamRuns.recovery.input')" :placeholder="t('teamRuns.recovery.input')">

@@ -71,6 +71,30 @@ class TeamRunViewFactoryTest {
     }
 
     @Test
+    void modelWaitIsSpecificToTheActiveAttemptAndRetryCauseSurvivesAdmission() {
+        var working = task(101L, 201L, "{\"retryReason\":\"MODEL_QUEUE_TIMEOUT\"}");
+        working.setSubject("Budget A");
+        working.setConversationId("worker-A");
+        working.setStatus(TeamTaskStatus.IN_PROGRESS);
+        var done = task(102L, 202L, null);
+        var progress = new TeamRunView.Progress(2, 1, 0, 0, 50);
+        for (boolean full : List.of(false, true)) {
+            for (boolean waiting : List.of(false, true)) {
+                var entry = TeamRunViewFactory.create(run("{}"), TeamRunStatus.RUNNING, progress,
+                        List.of(working, done), full, id -> waiting && "worker-A".equals(id)).getEntry();
+                assertEquals(List.of(new TeamRunView.MemberActivity(101L, 201L, "Budget A",
+                        waiting ? "queued" : "retrying", TeamRunView.MODEL_QUEUE_TIMEOUT)), entry.memberActivity());
+            }
+        }
+        working.setStatus(TeamTaskStatus.FAILED);
+        working.setReason("Required input missing");
+        var failed = TeamRunViewFactory.create(run("{}"), TeamRunStatus.PARTIAL, progress,
+                List.of(working, done), false, id -> true).getEntry().memberActivity().getFirst();
+        assertEquals("interrupted", failed.state());
+        assertEquals("Required input missing", failed.retryReason());
+    }
+
+    @Test
     void recoverySurvivesBothDetailAndSummaryReads() {
         TeamTaskEntity retry = task(101L, 201L, "{\"recoveryRevision\":1,\"recoveryInformation\":\"additional input\"}");
         retry.setStatus(TeamTaskStatus.IN_PROGRESS);

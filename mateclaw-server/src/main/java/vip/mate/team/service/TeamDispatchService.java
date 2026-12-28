@@ -15,11 +15,14 @@ import vip.mate.team.event.TeamTasksDelegatedEvent;
 import vip.mate.agent.AgentService;
 import vip.mate.approval.ApprovalWorkflowService;
 import vip.mate.approval.PendingApproval;
+import vip.mate.llm.failover.ProviderHealthTracker;
+import vip.mate.llm.failover.ProviderHealthTracker.AdmissionState;
 import vip.mate.channel.web.ChatStreamTracker;
 import vip.mate.team.model.AgentTeamEntity;
 import vip.mate.team.model.TeamTaskEntity;
 import vip.mate.team.model.TeamTaskEventEntity;
 import vip.mate.team.model.TeamTaskStatus;
+import vip.mate.team.model.TeamRunView;
 import vip.mate.tool.document.GeneratedFileCache;
 import vip.mate.workspace.conversation.ConversationService;
 import vip.mate.workspace.conversation.model.MessageEntity;
@@ -56,6 +59,9 @@ import java.util.regex.Pattern;
 @Service
 @RequiredArgsConstructor
 public class TeamDispatchService {
+
+    @Autowired
+    private ProviderHealthTracker providerHealth;
 
     private WorkerDecisionAdapter decisionAdapter;
 
@@ -218,7 +224,8 @@ public class TeamDispatchService {
         String reply = null;
         String finishReason = null;
         Exception runFailure = null;
-        try {
+        try (var admission = providerHealth == null ? null : providerHealth.observeAdmission(childConvId,
+                () -> broadcast(task, "team_task_model_admission", Map.of()))) {
             try {
                 AgentTeamEntity team = teamService.getTeam(teamId);
                 conversationService.createChildConversation(childConvId, memberId, "system",
@@ -280,6 +287,9 @@ public class TeamDispatchService {
             try {
                 if (runFailure != null) {
                     throw runFailure;
+                }
+                if ("error_fallback".equals(finishReason) && admission != null && admission.state() == AdmissionState.TIMED_OUT) {
+                    finishReason = TeamRunView.MODEL_QUEUE_TIMEOUT;
                 }
                 settleOutcome(task, reply, snapshot, finishReason);
             } catch (Exception error) {
@@ -357,7 +367,7 @@ public class TeamDispatchService {
             // even if the retained candidate happens to contain a valid COMPLETED object.
             if (finishReason != null && !finishReason.isBlank()
                     && !Set.of("normal", "summarized", "return_direct").contains(finishReason)) {
-                String reason = "WORKER_RUNTIME_NOT_COMPLETED: finishReason="
+                String reason = TeamRunView.MODEL_QUEUE_TIMEOUT.equals(finishReason) ? finishReason : "WORKER_RUNTIME_NOT_COMPLETED: finishReason="
                         + TeamResultExcerpt.label(finishReason, 80);
                 boolean failed;
                 if (decisionAdapter != null && decisionAdapter.enabled()) {

@@ -471,6 +471,7 @@ class TeamTaskServiceTest {
     void recoveryRejectsAnOldCardAndPreservesPriorInputOnRetry() {
         TeamTaskEntity failed = runTask(5L, TeamTaskStatus.STALE);
         failed.setAssigneeAgentId(MEMBER_ID);
+        failed.setReason("Lease expired");
         failed.setMetadata("{\"recoveryRevision\":1,\"recoveryInformation\":\"Venue: 45\"}");
         when(taskMapper.selectOne(any())).thenReturn(failed);
         assertFalse(service.recoverTask(5L, new TeamTaskService.Recovery(RUN_ID, 0, "stale input")));
@@ -484,7 +485,8 @@ class TeamTaskServiceTest {
         verify(taskMapper).update(isNull(), update.capture());
         var values = update.getValue().getParamNameValuePairs().values();
         assertTrue(values.stream().anyMatch(value -> String.valueOf(value).contains("Venue: 45")
-                && String.valueOf(value).contains("\"recoveryRevision\":2")));
+                && String.valueOf(value).contains("\"recoveryRevision\":2")
+                && String.valueOf(value).contains("\"retryReason\":\"Lease expired\"")));
         verify(projectionScheduler).scheduleTask(5L);
     }
 

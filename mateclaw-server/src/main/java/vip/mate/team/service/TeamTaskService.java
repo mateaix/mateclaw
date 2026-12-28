@@ -499,8 +499,9 @@ public class TeamTaskService {
                 .set(TeamTaskEntity::getStatus, TeamTaskStatus.PENDING)
                 .set(TeamTaskEntity::getOwnerAgentId, null)
                 .set(TeamTaskEntity::getLockExpiresAt, null);
+        JSONObject metadata = parseMetadata(task.getMetadata());
+        if (task.getReason() != null) metadata.set("retryReason", task.getReason());
         if (recovery != null) {
-            JSONObject metadata = parseMetadata(task.getMetadata());
             if (!Objects.equals(task.getRunId(), recovery.runId())
                     || !recovery.revision().equals(metadata.getInt("recoveryRevision", 0))) return false;
             if (!runService.resumeForRecovery(task.getRunId())) return false;
@@ -510,9 +511,11 @@ public class TeamTaskService {
                 String information = (previous + "\n" + recovery.information().strip()).strip();
                 metadata.set("recoveryInformation", information.substring(Math.max(0, information.length() - 6000)));
             }
-            update.set(TeamTaskEntity::getMetadata, metadata.toString())
-                    .set(TeamTaskEntity::getProgressStep, null)
+            update.set(TeamTaskEntity::getProgressStep, null)
                     .set(TeamTaskEntity::getProgressPercent, 0);
+        }
+        if (recovery != null || task.getReason() != null) {
+            update.set(TeamTaskEntity::getMetadata, metadata.toString());
         }
         if (resetBudget) {
             update.set(TeamTaskEntity::getReason, null).set(TeamTaskEntity::getDispatchCount, 0);
@@ -533,17 +536,23 @@ public class TeamTaskService {
      * Unlike a manual retry this deliberately preserves {@code dispatchCount},
      * so the existing dispatch circuit breaker remains the hard upper bound.
      */
+    @Transactional
     public boolean requeueUnusableResult(Long taskId, String reason) {
-        TeamTaskEntity task = taskMapper.selectById(taskId);
+        TeamTaskEntity task = taskMapper.selectOne(Wrappers.<TeamTaskEntity>lambdaQuery()
+                .eq(TeamTaskEntity::getId, taskId).last("FOR UPDATE"));
+        if (task == null || !TeamTaskStatus.IN_PROGRESS.equals(task.getStatus())) return false;
+        JSONObject metadata = parseMetadata(task.getMetadata());
+        metadata.set("retryReason", reason);
         boolean requeued = taskMapper.update(null, Wrappers.<TeamTaskEntity>lambdaUpdate()
                 .eq(TeamTaskEntity::getId, taskId)
                 .eq(TeamTaskEntity::getStatus, TeamTaskStatus.IN_PROGRESS)
                 .set(TeamTaskEntity::getStatus, TeamTaskStatus.PENDING)
                 .set(TeamTaskEntity::getOwnerAgentId, null)
                 .set(TeamTaskEntity::getLockExpiresAt, null)
+                .set(TeamTaskEntity::getMetadata, metadata.toString())
                 .set(TeamTaskEntity::getReason, reason)) == 1;
         if (requeued) {
-            recordEvent(task == null ? null : task.getTeamId(), taskId,
+            recordEvent(task.getTeamId(), taskId,
                     TeamTaskEventEntity.RETRIED, AUTHOR_SYSTEM, null, reason);
             projectTask(taskId);
         }

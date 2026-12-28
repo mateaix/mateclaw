@@ -115,6 +115,8 @@ Workspace administrators can select an interrupted assignment on the team roster
 
 For an open role, select the assignment to inspect its duties and the division of work. Assign an existing employee or create one for the role. Work continues when all roles are filled and any requested dispatch confirmation has been given. The roster and task history both reflect the change.
 
+While a member is waiting for model capacity, the roster, task history, and conversation progress card show “Waiting for model” and indicate that no action is needed. If the wait times out, the interrupted assignment shows the member and the cause. The retry keeps that cause visible while the member resumes work.
+
 ---
 
 ## Core concepts

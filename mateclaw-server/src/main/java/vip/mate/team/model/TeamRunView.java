@@ -30,7 +30,8 @@ public record TeamRunView(
         Liveness liveness,
         Metrics metrics,
         Progress progress,
-        List<Task> tasks
+        List<Task> tasks,
+        List<MemberActivity> memberActivity
 ) {
 
     /** Compatibility constructor retained while clients adopt the canonical projection fields. */
@@ -43,8 +44,12 @@ public record TeamRunView(
         this(id, teamId, workspaceId, leadAgentId, leadConversationId, originMessageId, title,
                 objective, status, finalSummary, stopReason, metadata, startedAt, completedAt,
                 createTime, updateTime, "full", null, List.of(), List.of(), List.of(), null, null,
-                progress, tasks);
+                progress, tasks, List.of());
     }
+
+    public static final String MODEL_QUEUE_TIMEOUT = "MODEL_QUEUE_TIMEOUT";
+
+    public record MemberActivity(Long taskId, Long agentId, String subject, String state, String retryReason) {}
 
     /** The same lightweight entry is used by the team roster and paginated history. */
     public Entry getEntry() {
@@ -76,13 +81,13 @@ public record TeamRunView(
                 .findFirst().orElse(null) : null;
         return new Entry(id, teamId, leadAgentId, leadConversationId, title, status,
                 List.copyOf(attention), List.copyOf(retrying), finalSummary != null && !finalSummary.isBlank(), interrupted,
-                vacantSubjects, dispatchQuestion);
+                vacantSubjects, dispatchQuestion, memberActivity);
     }
 
     public record Entry(Long id, Long teamId, Long leadAgentId, String leadConversationId,
                         String title, String status, List<String> attention, List<String> retrying,
                         boolean hasConclusion, List<InterruptedTask> interruptedTasks,
-                        List<String> vacantSubjects, String dispatchQuestion) {}
+                        List<String> vacantSubjects, String dispatchQuestion, List<MemberActivity> memberActivity) {}
 
     public record InterruptedTask(Long id, String subject, String status, String reason, String conversationId) {}
 
