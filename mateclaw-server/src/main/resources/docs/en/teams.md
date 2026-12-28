@@ -111,6 +111,8 @@ If a member fails or times out, the progress card shows the member, task, and re
 
 The team entry lists assignments needing attention, retries in progress, and the latest completed conclusion. Select an entry to focus its progress card in the original conversation. Task history provides the same shortcut for earlier runs.
 
+Workspace administrators can select an interrupted assignment on the team roster, in the history list, or in a record’s detail view. Leave the input empty to retry that assignment, or supply the missing information and resume. Both views update automatically and retain the results of completed members.
+
 ---
 
 ## Core concepts

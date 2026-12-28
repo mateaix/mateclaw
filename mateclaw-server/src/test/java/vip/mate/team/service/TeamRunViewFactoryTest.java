@@ -78,6 +78,8 @@ class TeamRunViewFactoryTest {
         for (boolean full : List.of(false, true)) {
             var entry = TeamRunViewFactory.create(run, TeamRunStatus.RUNNING,
                     new TeamRunView.Progress(2, 0, 1, 0, 0), tasks, full).getEntry();
+            assertEquals(List.of(new TeamRunView.InterruptedTask(102L, "Review A", TeamTaskStatus.FAILED,
+                    interrupted.getReason(), interrupted.getConversationId())), entry.interruptedTasks());
             assertEquals(List.of("Review A"), entry.attention());
             assertEquals(List.of("Recalculate B"), entry.retrying());
             assertEquals(false, entry.hasConclusion());
@@ -85,6 +87,7 @@ class TeamRunViewFactoryTest {
         run.setFinalSummary("Choose B");
         var finished = TeamRunViewFactory.create(run, TeamRunStatus.COMPLETED,
                 new TeamRunView.Progress(2, 2, 0, 0, 100), tasks, false).getEntry();
+        assertEquals(List.of(), finished.interruptedTasks());
         assertEquals(List.of(), finished.attention());
         assertEquals(List.of(), finished.retrying());
         assertEquals(true, finished.hasConclusion());

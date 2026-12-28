@@ -64,13 +64,20 @@ public record TeamRunView(
                 }
             }
         }
+        List<InterruptedTask> interrupted = TeamRunStatus.CANCELLED.equals(status) || TeamRunStatus.COMPLETED.equals(status)
+                || TeamRunStatus.PLANNING.equals(status) ? List.of() : tasks.stream()
+                .filter(task -> TeamTaskStatus.RETRYABLE.contains(task.status()))
+                .map(task -> new InterruptedTask(task.id(), task.subject(), task.status(), task.reason(), task.conversationId()))
+                .toList();
         return new Entry(id, teamId, leadAgentId, leadConversationId, title, status,
-                List.copyOf(attention), List.copyOf(retrying), finalSummary != null && !finalSummary.isBlank());
+                List.copyOf(attention), List.copyOf(retrying), finalSummary != null && !finalSummary.isBlank(), interrupted);
     }
 
     public record Entry(Long id, Long teamId, Long leadAgentId, String leadConversationId,
                         String title, String status, List<String> attention, List<String> retrying,
-                        boolean hasConclusion) {}
+                        boolean hasConclusion, List<InterruptedTask> interruptedTasks) {}
+
+    public record InterruptedTask(Long id, String subject, String status, String reason, String conversationId) {}
 
     public record Progress(int total, int done, int failed, int inReview, int percent) {
     }

@@ -1,8 +1,13 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import TeamRunEntryActions from './TeamRunEntryActions.vue'
 import { useI18n } from 'vue-i18n'
 import type { TeamRunEntry } from '@/api'
 
-defineProps<{ entry: TeamRunEntry; canAct: boolean; showTitle?: boolean }>()
+const props = defineProps<{ entry: TeamRunEntry; canAct: boolean; showTitle?: boolean }>()
+const emit = defineEmits<{ refresh: [applied: boolean] }>()
+const linkedAttention = computed(() => props.entry.attention.filter(subject =>
+  !props.canAct || !props.entry.interruptedTasks?.some(task => task.subject === subject)))
 const { t } = useI18n()
 </script>
 
@@ -10,11 +15,12 @@ const { t } = useI18n()
   <RouterLink class="entry-link" :data-progress-link="entry.id" :title="entry.title"
     :to="{ path: '/chat', query: { teamId: entry.teamId, agentId: entry.leadAgentId, conversationId: entry.leadConversationId, historyRunId: entry.id } }">
     <strong v-if="showTitle">{{ entry.title }}</strong>
-    <span v-if="entry.attention.length">{{ t(canAct ? 'teamRuns.recovery.action' : 'teamRuns.recovery.adminAction') }} · {{ entry.attention.join(' / ') }}</span>
+    <span v-if="linkedAttention.length">{{ t(canAct ? 'teamRuns.recovery.action' : 'teamRuns.recovery.adminAction') }} · {{ linkedAttention.join(' / ') }}</span>
     <span v-if="entry.retrying.length">{{ t('teamRuns.recovery.retrying') }} · {{ entry.retrying.join(' / ') }}</span>
     <span v-if="entry.hasConclusion">{{ t(entry.status === 'partial' ? 'teamRuns.quality.partial' : 'teamRuns.recovery.conclusion') }}</span>
-    <span v-if="!entry.attention.length && !entry.retrying.length && !entry.hasConclusion">{{ t('teamRuns.recovery.viewCard') }}</span>
+    <span v-if="!linkedAttention.length && !entry.retrying.length && !entry.hasConclusion && (!showTitle || !entry.attention.length)">{{ t('teamRuns.recovery.viewCard') }}</span>
   </RouterLink>
+  <TeamRunEntryActions v-if="canAct" :entry="entry" @refresh="emit('refresh', $event)" />
 </template>
 
 <style scoped>

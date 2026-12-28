@@ -9,6 +9,7 @@ import TeamRunDeliverySummary from '@/components/team-run/TeamRunDeliverySummary
 import TeamTemplatePicker from './TeamTemplatePicker.vue'
 import { getActivePinia } from 'pinia'
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore'
+import TeamRunEntryActions from '@/components/team-run/TeamRunEntryActions.vue'
 import TeamRunEntryLink from '@/components/team-run/TeamRunEntryLink.vue'
 import TeamRunsPanel from '@/components/team-run/TeamRunsPanel.vue'
 
@@ -45,19 +46,34 @@ const entriesByTeam = computed(() => {
   for (const group of grouped.values()) group.sort((a, b) => priority(a) - priority(b))
   return grouped
 })
+let recoveryUpdates: BroadcastChannel | undefined
+let entryRequest = 0
 let refreshingEntries = false
 let refreshTimer: ReturnType<typeof setInterval> | undefined
-async function refreshEntries() {
-  if (refreshingEntries || document.hidden) return
+function refreshEntries() { return readEntries(false) }
+async function readEntries(afterAction: boolean) {
+  if (!afterAction && (refreshingEntries || document.hidden)) return
+  const request = ++entryRequest
   refreshingEntries = true
   try {
-    entries.value = (await teamRunApi.roster()).data
+    const { data } = await teamRunApi.roster()
+    if (request !== entryRequest) return
+    entries.value = data
     entryError.value = false
   } catch {
-    entryError.value = true
+    if (request === entryRequest) entryError.value = true
   } finally {
-    refreshingEntries = false
+    if (request === entryRequest) refreshingEntries = false
   }
+}
+
+function refreshProgress(teamId: string, runId: string) {
+  void readEntries(true)
+  if (expanded.value === teamId) void history.refreshRun(runId, teamId, undefined, { silent: true })
+}
+function refreshAfterAction(entry: TeamRunEntry, applied: boolean) {
+  refreshProgress(entry.teamId, entry.id)
+  if (applied) recoveryUpdates?.postMessage({ teamId: entry.teamId, runId: entry.id })
 }
 
 async function load() {
@@ -91,10 +107,19 @@ function openRun(run: TeamRun) {
 onMounted(() => {
   void load()
   void refreshEntries()
+  if (typeof BroadcastChannel !== 'undefined' && workspace?.currentWorkspaceId) {
+    recoveryUpdates = new BroadcastChannel(`team-recovery-${workspace.currentWorkspaceId}`)
+    recoveryUpdates.onmessage = ({ data }) => {
+      if (typeof data?.runId === 'string' && teams.value.some(({ team }) => team.id === data.teamId)) {
+        refreshProgress(data.teamId, data.runId)
+      }
+    }
+  }
   refreshTimer = setInterval(refreshEntries, 15000)
   document.addEventListener('visibilitychange', refreshEntries)
 })
 onBeforeUnmount(() => {
+  recoveryUpdates?.close()
   clearInterval(refreshTimer)
   document.removeEventListener('visibilitychange', refreshEntries)
 })
@@ -124,17 +149,17 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <div v-if="expanded !== team.id && entriesByTeam.get(team.id)?.length" class="entry-progress">
-        <TeamRunEntryLink v-for="entry in entriesByTeam.get(team.id)?.slice(0, 3)" :key="entry.id" :entry="entry" :can-act="canAct" show-title />
+        <TeamRunEntryLink v-for="entry in entriesByTeam.get(team.id)?.slice(0, 3)" :key="entry.id" :entry="entry" :can-act="canAct && team.status === 'active'" show-title @refresh="refreshAfterAction(entry, $event)" />
         <details v-if="(entriesByTeam.get(team.id)?.length || 0) > 3">
           <summary>{{ t('teamRuns.loadMore') }}</summary>
-          <TeamRunEntryLink v-for="entry in entriesByTeam.get(team.id)?.slice(3)" :key="entry.id" :entry="entry" :can-act="canAct" show-title />
+          <TeamRunEntryLink v-for="entry in entriesByTeam.get(team.id)?.slice(3)" :key="entry.id" :entry="entry" :can-act="canAct && team.status === 'active'" show-title @refresh="refreshAfterAction(entry, $event)" />
         </details>
       </div>
       <TeamRunsPanel v-if="expanded === team.id && !history.selectedRun.value" :runs="history.runs.value" :error="history.error.value" :selected-run-id="history.selectedRunId.value"
         :loading="history.loading.value" :has-more="!!history.nextCursor.value" :loading-more="history.loadingMore.value"
         @refresh="history.refresh" @load-more="history.loadMore" @select-run="openRun">
         <template #entry="{ run }">
-          <TeamRunEntryLink v-if="run.entry?.leadConversationId" :entry="run.entry" :can-act="canAct" />
+          <TeamRunEntryLink v-if="run.entry?.leadConversationId" :entry="run.entry" :can-act="canAct && team.status === 'active'" @refresh="refreshAfterAction(run.entry, $event)" />
         </template>
       </TeamRunsPanel>
       <template v-if="expanded === team.id && history.selectedRun.value">
@@ -151,6 +176,8 @@ onBeforeUnmount(() => {
           </RouterLink>
           <TeamRunStatus :status="history.selectedRun.value.status" />
           <TeamRunProgress :progress="history.selectedRun.value.progress" />
+          <TeamRunEntryActions v-if="canAct && team.status === 'active' && history.selectedRun.value.entry"
+            :entry="history.selectedRun.value.entry" @refresh="refreshAfterAction(history.selectedRun.value.entry, $event)" />
           <TeamRunDeliverySummary :run="history.selectedRun.value" />
           <details v-if="history.selectedRun.value.contributions?.length">
             <summary>{{ t('teamRuns.contributions') }}</summary>

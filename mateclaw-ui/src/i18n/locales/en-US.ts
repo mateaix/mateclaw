@@ -265,6 +265,7 @@ export default {
     hireAndAssign: 'Hire and assign',
     assignEmployee: 'Confirm assignment',
     recovery: {
+      changed: 'This task has changed. Reload its current status.',
       conclusion: 'Conclusion ready',
       viewCard: 'Open progress card',
       reloadProgress: 'Reload team progress',

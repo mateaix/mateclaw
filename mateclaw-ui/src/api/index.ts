@@ -1198,7 +1198,9 @@ export interface TeamRunContribution { recovered?: boolean; taskId: string; agen
 export interface TeamRunAttentionItem { id: string; type: string; severity: string; priority: number; taskId: string | null; message: string; createdAt: string | null }
 export interface TeamRunLiveness { state: TeamRunLivenessState; lastActivityAt: string | null }
 export interface TeamRunMetrics { durationSeconds: number | null; totalTasks: number; completedTasks: number; failedTasks: number; deliverableCount: number }
+export type InterruptedTeamTask = Pick<TeamRunTask, 'id' | 'subject' | 'status' | 'reason' | 'conversationId'>
 export interface TeamRunEntry {
+  interruptedTasks?: InterruptedTeamTask[]
   id: string
   teamId: string
   leadAgentId: string

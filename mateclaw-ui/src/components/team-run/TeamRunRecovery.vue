@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { teamApi, type TeamRunTask, type TeamTaskVO } from '@/api'
+import { teamApi, type InterruptedTeamTask, type TeamTaskVO } from '@/api'
 
-const props = defineProps<{ task: TeamRunTask; canRecover: boolean }>()
+const props = defineProps<{ task: InterruptedTeamTask & { teamId: string; runId: string }; canRecover: boolean }>()
+const emit = defineEmits<{ refresh: [applied: boolean] }>()
 const { t } = useI18n()
 const name = ref('')
 const revision = ref<number>()
@@ -19,6 +20,9 @@ async function load() {
     name.value = detail.assigneeName || ''
     if (detail.task.status === props.task.status && detail.task.conversationId === props.task.conversationId) {
       revision.value = Number(JSON.parse(detail.task.metadata || '{}').recoveryRevision || 0)
+    } else {
+      error.value = t('teamRuns.recovery.changed')
+      emit('refresh', false)
     }
   } catch {
     error.value = t('teamRuns.loadError')
@@ -32,8 +36,10 @@ async function recover() {
   try {
     await teamApi.recoverTask(props.task.teamId, props.task.id, props.task.runId, revision.value, information.value.trim())
     sent.value = true
+    emit('refresh', true)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : t('teamRuns.loadError')
+    emit('refresh', false)
   } finally {
     busy.value = false
   }

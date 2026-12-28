@@ -265,6 +265,7 @@ export default {
     hireAndAssign: '补建并分配',
     assignEmployee: '确认分配',
     recovery: {
+      changed: '这项任务的状态已更新。',
       conclusion: '已有结论',
       viewCard: '查看进度卡',
       reloadProgress: '重新加载团队进展',
