@@ -259,7 +259,7 @@ public class ChatJournal {
     @Transactional
     public void confirmInterrupted(Actor actor, long chat, long run) {
         admin(actor);
-        var row = chats.lock(actor, chat, true);
+        var row = chats.lockInWorkspace(actor.workspace(), chat);
         var state = store.getRun().find(actor.workspace(), run).orElseThrow(AgentGraphProblem::missing);
         if (!Objects.equals(row.getCurrentRunId(), run) || !"RUNNING".equals(row.getStatus())
                 || state.getUpdateTime().plusSeconds(properties.execution().timeoutSeconds() + 30L).isAfter(LocalDateTime.now())) {

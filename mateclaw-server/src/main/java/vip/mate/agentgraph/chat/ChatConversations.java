@@ -150,12 +150,18 @@ public class ChatConversations {
     }
 
     AgentGraphConversation lock(Actor actor, long chat, boolean review) {
-        var owner = db.query("""
-                SELECT subject_key FROM mate_agent_graph_conversation WHERE workspace_id=? AND id=? AND deleted=0 FOR UPDATE
-                """, (rs, i) -> rs.getString(1), actor.workspace(), chat).stream().findFirst()
-                .orElseThrow(AgentGraphProblem::missing);
+        var row = lockInWorkspace(actor.workspace(), chat);
+        String owner = row.getSubjectKey();
         if (review ? !owner.startsWith("user:") : !actor.subject().equals(owner)) throw AgentGraphProblem.missing();
-        return store.getConversation().find(actor.workspace(), chat).orElseThrow(AgentGraphProblem::missing);
+        return row;
+    }
+
+    AgentGraphConversation lockInWorkspace(long workspace, long chat) {
+        db.query("""
+                SELECT id FROM mate_agent_graph_conversation WHERE workspace_id=? AND id=? AND deleted=0 FOR UPDATE
+                """, (rs, i) -> rs.getLong(1), workspace, chat).stream().findFirst()
+                .orElseThrow(AgentGraphProblem::missing);
+        return store.getConversation().find(workspace, chat).orElseThrow(AgentGraphProblem::missing);
     }
 
     @Transactional

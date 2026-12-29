@@ -1,8 +1,9 @@
 package vip.mate.agentgraph.service;
 
 import jakarta.annotation.PreDestroy;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import vip.mate.agentgraph.dto.AgentGraphDtos.Issue;
 import vip.mate.agentgraph.dto.PreviewDtos.Detail;
@@ -17,15 +18,16 @@ import vip.mate.agentgraph.engine.GraphExecution.Turn;
 import vip.mate.agentgraph.exception.AgentGraphProblem;
 import vip.mate.agentgraph.service.PreviewHistory.Start;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 @Service
-@RequiredArgsConstructor
 @ConditionalOnProperty(prefix = "mateclaw.agent-graph", name = "enabled", havingValue = "true")
 public class PreviewService {
     private final PreviewHistory history;
@@ -33,10 +35,40 @@ public class PreviewService {
     private final GraphExecution execution;
     private final Map<Key, Session> active = new ConcurrentHashMap<>();
 
+    private final Semaphore slots;
+    private final long waitNanos;
+
+    public PreviewService(PreviewHistory history, AgentGraphCatalog catalog, GraphExecution execution,
+                          @Value("${mateclaw.agent-graph.preview.max-sessions:64}") int maxSessions,
+                          @Value("${mateclaw.agent-graph.preview.wait-timeout:30m}") Duration waitTimeout) {
+        if (maxSessions < 1 || !waitTimeout.isPositive()) throw new IllegalArgumentException("Invalid preview limits");
+        this.history = history;
+        this.catalog = catalog;
+        this.execution = execution;
+        this.slots = new Semaphore(maxSessions);
+        this.waitNanos = waitTimeout.toNanos();
+    }
+
+    @Scheduled(fixedDelay = 30000)
+    void expireWaiting() {
+        expireWaiting(System.nanoTime());
+    }
+
+    void expireWaiting(long now) {
+        active.values().forEach(session -> session.expire(now));
+    }
+
     private record Key(long workspace, long graph, long run) {}
 
     public Detail start(long ws, long graph, long actor, Request request) {
-        Start start = history.begin(ws, graph, actor, request);
+        if (!slots.tryAcquire()) throw new AgentGraphProblem(429, "busy", null, "run");
+        Start start;
+        try {
+            start = history.begin(ws, graph, actor, request);
+        } catch (RuntimeException error) {
+            slots.release();
+            throw error;
+        }
         var key = new Key(ws, graph, start.id());
         var session = new Session(key, actor, start);
         synchronized (session) {
@@ -95,6 +127,7 @@ public class PreviewService {
         private long elapsed;
         private String status = "RUNNING";
         private String waitId;
+        private long waitingSince;
         private String output = "";
         private Issue failure;
         private boolean done;
@@ -125,7 +158,17 @@ public class PreviewService {
             return new Detail(current, trace.snapshot, trace.view(), output, failure, owner, owner ? waitId : null);
         }
 
+        synchronized void expire(long now) {
+            if (!done && waitId != null && now - waitingSince >= waitNanos) {
+                waitId = null;
+                status = "TIMEOUT";
+                output = "";
+                persist();
+            }
+        }
+
         synchronized Detail resume(Reply reply) {
+            expire(System.nanoTime());
             if (done || waitId == null || !waitId.equals(reply.waitId())) {
                 throw new AgentGraphProblem(409, "staleWait", null, "waitId");
             }
@@ -162,7 +205,10 @@ public class PreviewService {
             output = trace.safe(result.output());
             status = result.status().name();
             failure = result.failure();
-            if (result.checkpoint() != null) waitId = UUID.randomUUID().toString();
+            if (result.checkpoint() != null) {
+                waitingSince = System.nanoTime();
+                waitId = UUID.randomUUID().toString();
+            }
             persist();
         }
 
@@ -178,15 +224,19 @@ public class PreviewService {
             }
             if (waitId == null) {
                 done = true;
-                active.remove(key, this);
+                release();
             }
+        }
+
+        private void release() {
+            if (active.remove(key, this)) slots.release();
         }
 
         private void fail() {
             done = true;
             status = Status.FAILED.name();
             failure = new Issue("execution", null, "run", "graphCompiler.execution");
-            active.remove(key, this);
+            release();
             history.save(key.workspace(), actor, key.run(), status, elapsed, "", failure, List.of());
         }
     }

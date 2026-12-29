@@ -57,6 +57,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
         "spring.ai.dashscope.api-key=test-key",
         "mateclaw.agent-graph.enabled=true",
         "mateclaw.agent-graph.chat-enabled=false",
+        "mateclaw.agent-graph.preview.max-sessions=2",
         "mateclaw.agent-graph.open-api.enabled=false"
 })
 class AgentGraphCatalogTest {
@@ -68,6 +69,8 @@ class AgentGraphCatalogTest {
             """;
     @Autowired
     private AgentGraphCatalog catalog;
+    @Autowired
+    private PreviewService previews;
     @MockitoSpyBean
     private WorkflowCompiler oldCompiler;
     @MockitoSpyBean
@@ -228,6 +231,28 @@ class AgentGraphCatalogTest {
 
     private String reply(JsonNode detail, String answer) {
         return "{\"waitId\":\"" + detail.path("waitId").asText() + "\",\"answer\":\"" + answer + "\"}";
+    }
+
+    @Test
+    void waitingPreviewsConsumeSlotsUntilStoppedOrExpired() throws Exception {
+        String path = "/" + post("/import", APPROVAL).at("/graph/id").asText();
+        String preview = path + "/preview";
+        String runs = path + "/runs/";
+        String body = "{\"input\":\"x\"}";
+        String first = runs + post(preview, body).at("/run/id").asText();
+        String second = runs + post(preview, body).at("/run/id").asText();
+        var waiting = awaitStatus(first, "WAITING_INPUT");
+        awaitStatus(second, "WAITING_INPUT");
+        denied(429, admin, HttpMethod.POST, preview, body);
+        post(second + "/stop", null);
+        previews.expireWaiting(System.nanoTime() + TimeUnit.HOURS.toNanos(1));
+        assertFalse(awaitStatus(first, "TIMEOUT").get("controllable").asBoolean());
+        denied(404, admin, HttpMethod.POST, first + "/resume", reply(waiting, "late"));
+        String third = runs + post(preview, body).at("/run/id").asText();
+        String fourth = runs + post(preview, body).at("/run/id").asText();
+        denied(429, admin, HttpMethod.POST, preview, body);
+        post(third + "/stop", null);
+        post(fourth + "/stop", null);
     }
 
     @Test
