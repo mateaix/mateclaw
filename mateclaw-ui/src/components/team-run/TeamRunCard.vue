@@ -5,6 +5,7 @@ import { ArrowDown } from '@element-plus/icons-vue'
 import type { TeamRun, TeamRunTask } from '@/api'
 import { getActivePinia } from 'pinia'
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore'
+import TeamMemberActivity from './TeamMemberActivity.vue'
 import TeamRunDeliverySummary from './TeamRunDeliverySummary.vue'
 import TeamRunProgress from './TeamRunProgress.vue'
 import TeamRunRecovery from './TeamRunRecovery.vue'
@@ -113,6 +114,9 @@ function toggle() {
         <el-icon class="run-card__arrow" :class="{ 'is-expanded': isExpanded }" :size="15"><ArrowDown /></el-icon>
       </span>
     </button>
+    <div v-if="run.entry?.memberActivity?.length" class="member-activity-list">
+      <TeamMemberActivity :team-id="run.teamId" :rows="run.entry.memberActivity" :names="memberNames" :can-act="canStaff" />
+    </div>
     <section v-if="showRecoveryProgress" class="recovery-progress" data-recovery-progress :aria-label="t('teamRuns.recovery.progress')">
       <strong>{{ t(needsAction ? (canStaff ? 'teamRuns.recovery.action' : 'teamRuns.recovery.adminAction') : 'teamRuns.recovery.noAction') }}</strong>
       <div v-for="row in progressRows" :key="row.id" :title="row.subject">
@@ -135,6 +139,7 @@ function toggle() {
 </template>
 
 <style scoped>
+.member-activity-list { padding: 6px 14px; }
 .run-card {
   width: 100%;
   overflow: hidden;

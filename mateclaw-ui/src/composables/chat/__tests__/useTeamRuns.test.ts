@@ -206,7 +206,7 @@ describe('useTeamRuns', () => {
     scope.stop()
   })
 
-  it.each(['team_run_completed', 'team_task_retried', 'team_task_dispatched'])(
+  it.each(['team_run_completed', 'team_task_retrying', 'team_task_retried', 'team_task_dispatched'])(
     'refreshes again when %s arrives during a stale detail read', async event => {
     let onEvent: ((event: TeamBoardEvent) => void) | undefined
     let resolveStale!: (value: { data: TeamRun }) => void

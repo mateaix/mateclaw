@@ -1199,7 +1199,16 @@ export interface TeamRunAttentionItem { id: string; type: string; severity: stri
 export interface TeamRunLiveness { state: TeamRunLivenessState; lastActivityAt: string | null }
 export interface TeamRunMetrics { durationSeconds: number | null; totalTasks: number; completedTasks: number; failedTasks: number; deliverableCount: number }
 export type InterruptedTeamTask = Pick<TeamRunTask, 'id' | 'subject' | 'status' | 'reason' | 'conversationId'>
+export interface TeamMemberActivity {
+  taskId: string
+  agentId: string
+  subject: string
+  state: 'queued' | 'retrying' | 'interrupted'
+  retryCount?: number
+  retryReason: string | null
+}
 export interface TeamRunEntry {
+  memberActivity?: TeamMemberActivity[]
   vacantSubjects?: string[]
   dispatchQuestion?: string | null
   interruptedTasks?: InterruptedTeamTask[]

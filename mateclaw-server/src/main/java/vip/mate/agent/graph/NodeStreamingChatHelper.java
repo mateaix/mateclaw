@@ -1117,7 +1117,7 @@ public class NodeStreamingChatHelper {
         }
 
         try (var permit = healthTracker == null ? null : healthTracker.acquireRequest(providerId,
-                () -> streamTracker.isStopRequested(conversationId) || Thread.currentThread().isInterrupted())) {
+                () -> streamTracker.isStopRequested(conversationId) || Thread.currentThread().isInterrupted(), conversationId)) {
             throwIfCancelled(conversationId);
             if (healthTracker != null && permit == null)
                 return buildErrorResultWithType("供应商请求排队超时，请稍后重试或降低并发", conversationId,

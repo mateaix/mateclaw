@@ -1022,8 +1022,8 @@ html.dark .hljs-deletion { color: #e06c75; background: rgba(224, 108, 117, 0.1);
 .markdown-body.compact-markdown p {
   margin: 0 0 6px !important;
 }
-.markdown-body.compact-markdown p:empty,
-.markdown-body.compact-markdown p:has(br:only-child) {
+/* A single br can separate two text nodes in a nonempty result paragraph. */
+.markdown-body.compact-markdown p:empty {
   display: none;
 }
 .markdown-body.compact-markdown h1,

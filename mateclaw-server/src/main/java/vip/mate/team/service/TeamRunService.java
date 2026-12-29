@@ -5,6 +5,8 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.annotation.Autowired;
+import vip.mate.llm.failover.ProviderHealthTracker;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
@@ -49,6 +51,13 @@ public class TeamRunService {
     private static final int TASK_SUMMARY_BATCH_SIZE = 500;
     private static final Set<String> FINAL_OUTCOMES = Set.of(
             TeamRunStatus.COMPLETED, TeamRunStatus.PARTIAL, TeamRunStatus.FAILED);
+
+    @Autowired
+    private ProviderHealthTracker providerHealth;
+
+    private boolean isQueued(String conversationId) {
+        return providerHealth != null && providerHealth.isQueued(conversationId);
+    }
 
     private final TeamRunMapper runMapper;
     private final TeamTaskMapper taskMapper;
@@ -201,7 +210,7 @@ public class TeamRunService {
         return runs.stream().map(run -> {
             List<TeamTaskEntity> tasks = tasksByRun.getOrDefault(run.getId(), List.of());
             var projection = stateMachine.project(run, tasks);
-            return TeamRunViewFactory.create(run, projection.status(), projection.progress(), tasks, false);
+            return TeamRunViewFactory.create(run, projection.status(), projection.progress(), tasks, false, this::isQueued);
         }).toList();
     }
 
@@ -413,7 +422,7 @@ public class TeamRunService {
     public TeamRunView buildView(TeamRunEntity run) {
         List<TeamTaskEntity> tasks = tasksForRun(run.getId());
         TeamRunStateMachine.Projection projection = stateMachine.project(run, tasks);
-        return TeamRunViewFactory.create(run, projection.status(), projection.progress(), tasks, true);
+        return TeamRunViewFactory.create(run, projection.status(), projection.progress(), tasks, true, this::isQueued);
     }
 
     List<TeamTaskEntity> tasksForRun(Long runId) {

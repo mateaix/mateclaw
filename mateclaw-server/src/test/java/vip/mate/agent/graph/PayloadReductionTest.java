@@ -1,12 +1,37 @@
 package vip.mate.agent.graph;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.ai.chat.messages.*;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.http.HttpHeaders;
 import org.springframework.web.client.RestClientResponseException;
+import reactor.core.publisher.Flux;
+import vip.mate.channel.web.ChatStreamTracker;
+import vip.mate.llm.failover.FallbackEntry;
+import vip.mate.llm.failover.ProviderHealthTracker;
 import java.lang.reflect.Method;
 import java.util.List;
-import static org.junit.jupiter.api.Assertions.*;
+import java.util.function.BooleanSupplier;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class PayloadReductionTest {
     private String classify(Throwable error) throws Exception {
@@ -46,22 +71,21 @@ class PayloadReductionTest {
         assertTrue(reduced.contains(call)); assertTrue(reduced.contains(response));
     }
     @Test void payloadNeverRetriesOrFallsOverOrCountsAgainstHealth() throws Exception {
-        var primary = org.mockito.Mockito.mock(org.springframework.ai.chat.model.ChatModel.class);
-        var fallback = org.mockito.Mockito.mock(org.springframework.ai.chat.model.ChatModel.class);
-        var health = org.mockito.Mockito.mock(vip.mate.llm.failover.ProviderHealthTracker.class);
-        var tracker = org.mockito.Mockito.mock(vip.mate.channel.web.ChatStreamTracker.class);
-        org.mockito.Mockito.when(health.acquireRequest(org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.any(java.util.function.BooleanSupplier.class)))
-                .thenReturn(org.mockito.Mockito.mock(vip.mate.llm.failover.ProviderHealthTracker.RequestPermit.class));
-        org.mockito.Mockito.when(primary.stream(org.mockito.ArgumentMatchers.any(org.springframework.ai.chat.prompt.Prompt.class)))
-                .thenReturn(reactor.core.publisher.Flux.error(new RuntimeException("HTTP 413")));
+        var primary = mock(ChatModel.class);
+        var fallback = mock(ChatModel.class);
+        var health = mock(ProviderHealthTracker.class);
+        var tracker = mock(ChatStreamTracker.class);
+        when(health.acquireRequest(anyString(), any(BooleanSupplier.class), anyString()))
+                .thenReturn(mock(ProviderHealthTracker.RequestPermit.class));
+        when(primary.stream(any(Prompt.class)))
+                .thenReturn(Flux.error(new RuntimeException("HTTP 413")));
         var helper = new NodeStreamingChatHelper(tracker,
-                List.of(new vip.mate.llm.failover.FallbackEntry("fallback",fallback)),null,health,"primary");
-        var result = helper.streamCall(primary,new org.springframework.ai.chat.prompt.Prompt("goal"),"payload","test");
+                List.of(new FallbackEntry("fallback",fallback)),null,health,"primary");
+        var result = helper.streamCall(primary,new Prompt("goal"),"payload","test");
         assertTrue(result.isPayloadTooLarge());
-        org.mockito.Mockito.verify(primary,org.mockito.Mockito.times(1)).stream(org.mockito.ArgumentMatchers.any(org.springframework.ai.chat.prompt.Prompt.class));
-        org.mockito.Mockito.verifyNoInteractions(fallback);
-        org.mockito.Mockito.verify(health,org.mockito.Mockito.never()).recordFailure(org.mockito.ArgumentMatchers.anyString());
+        verify(primary,times(1)).stream(any(Prompt.class));
+        verifyNoInteractions(fallback);
+        verify(health,never()).recordFailure(anyString());
     }
     @Test void loadedSkillBodyAndItsCallAreMandatory() {
         var call = AssistantMessage.builder().content("").toolCalls(List.of(new AssistantMessage.ToolCall("skill", "function", "load_skill", "{}"), new AssistantMessage.ToolCall("other", "function", "execute_code", "{}"))).build();

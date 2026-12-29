@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.Set;
 
 /** Builds the canonical delivery projection from existing run and task records. */
@@ -38,6 +39,11 @@ final class TeamRunViewFactory {
 
     static TeamRunView create(TeamRunEntity run, String status, TeamRunView.Progress progress,
                               List<TeamTaskEntity> tasks, boolean includeTasks) {
+        return create(run, status, progress, tasks, includeTasks, ignored -> false);
+    }
+
+    static TeamRunView create(TeamRunEntity run, String status, TeamRunView.Progress progress,
+                              List<TeamTaskEntity> tasks, boolean includeTasks, Predicate<String> queued) {
         List<TeamRunView.Deliverable> deliverables = deliverables(run, tasks);
         LocalDateTime lastActivity = lastActivity(run, tasks);
         return new TeamRunView(run.getId(), run.getTeamId(), run.getWorkspaceId(), run.getLeadAgentId(),
@@ -49,7 +55,31 @@ final class TeamRunViewFactory {
                 liveness(status, lastActivity, tasks),
                 metrics(run, tasks, deliverables.size()), progress,
                 tasks.stream().map(includeTasks ? TeamRunView.Task::from : TeamRunView.Task::summaryFrom)
-                        .toList());
+                        .toList(), memberActivity(status, tasks, queued));
+    }
+
+    private static List<TeamRunView.MemberActivity> memberActivity(String status, List<TeamTaskEntity> tasks,
+                                                                   Predicate<String> queued) {
+        if (TeamRunStatus.CANCELLED.equals(status) || TeamRunStatus.COMPLETED.equals(status)) return List.of();
+        List<TeamRunView.MemberActivity> rows = new ArrayList<>();
+        for (TeamTaskEntity task : tasks) {
+            var details = metadata(task.getMetadata());
+            String reason = details.getStr("retryReason");
+            String state;
+            if (TeamTaskStatus.IN_PROGRESS.equals(task.getStatus()) && queued.test(task.getConversationId())) {
+                state = "queued";
+            } else if (reason != null && (TeamTaskStatus.PENDING.equals(task.getStatus())
+                    || TeamTaskStatus.IN_PROGRESS.equals(task.getStatus()))) {
+                state = "retrying";
+            } else if (TeamTaskStatus.RETRYABLE.contains(task.getStatus())) {
+                state = "interrupted";
+                reason = task.getReason();
+            } else {
+                continue;
+            }
+            rows.add(new TeamRunView.MemberActivity(task.getId(), task.getAssigneeAgentId(), task.getSubject(), state, reason, details.getInt("retryCount", 0)));
+        }
+        return List.copyOf(rows);
     }
 
     private static String outcomeQuality(TeamRunEntity run, List<TeamTaskEntity> tasks, String status) {

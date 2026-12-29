@@ -17,6 +17,7 @@ import vip.mate.team.event.TeamTasksDelegatedEvent;
 import vip.mate.team.model.AgentTeamEntity;
 import vip.mate.team.model.TeamRunEntity;
 import vip.mate.team.model.TeamRunStatus;
+import vip.mate.team.model.TeamRunView;
 import vip.mate.team.model.TeamTaskCommentEntity;
 import vip.mate.team.model.TeamTaskCreateCommand;
 import vip.mate.team.model.TeamTaskEntity;
@@ -438,6 +439,29 @@ public class TeamTaskService {
         return failed;
     }
 
+    /** Settle one admission timeout atomically against the worker attempt that observed it. */
+    @Transactional
+    public String settleQueueTimeout(WorkerDecisionAdapter.Snapshot snapshot, DecisionTicket ticket) {
+        TeamTaskEntity task = lockWorkerAttempt(snapshot.taskId(), snapshot);
+        String status = null;
+        if (task != null) {
+            String reason = TeamRunView.MODEL_QUEUE_TIMEOUT;
+            JSONObject metadata = parseMetadata(task.getMetadata());
+            if (!metadata.getBool("queueRetryUsed", false) && task.getDispatchCount() < MAX_DISPATCHES) {
+                metadata.set("queueRetryUsed", true);
+                recordEvent(task.getTeamId(), task.getId(), TeamTaskEventEntity.FAILED, AUTHOR_SYSTEM, null, reason);
+                if (!requeueLocked(task, reason, metadata)) {
+                    throw new IllegalStateException("Lost locked queue timeout transition");
+                }
+                status = TeamTaskStatus.PENDING;
+            } else if (failTask(task.getId(), reason)) {
+                status = TeamTaskStatus.FAILED;
+            }
+        }
+        if (decisionAdapter != null) decisionAdapter.outcome(ticket, status != null, status == null ? "STALE_ATTEMPT" : status);
+        return status;
+    }
+
     /** Cancel a non-terminal task; releases dependents so siblings are not deadlocked. */
     @Transactional
     public List<Long> cancelTask(Long taskId, String reason) {
@@ -499,8 +523,12 @@ public class TeamTaskService {
                 .set(TeamTaskEntity::getStatus, TeamTaskStatus.PENDING)
                 .set(TeamTaskEntity::getOwnerAgentId, null)
                 .set(TeamTaskEntity::getLockExpiresAt, null);
+        JSONObject metadata = parseMetadata(task.getMetadata());
+        if (!resetBudget && TeamRunView.MODEL_QUEUE_TIMEOUT.equals(task.getReason())
+                && metadata.getBool("queueRetryUsed", false)) return false;
+        metadata.set("retryCount", metadata.getInt("retryCount", 0) + 1);
+        if (task.getReason() != null) metadata.set("retryReason", task.getReason());
         if (recovery != null) {
-            JSONObject metadata = parseMetadata(task.getMetadata());
             if (!Objects.equals(task.getRunId(), recovery.runId())
                     || !recovery.revision().equals(metadata.getInt("recoveryRevision", 0))) return false;
             if (!runService.resumeForRecovery(task.getRunId())) return false;
@@ -510,9 +538,11 @@ public class TeamTaskService {
                 String information = (previous + "\n" + recovery.information().strip()).strip();
                 metadata.set("recoveryInformation", information.substring(Math.max(0, information.length() - 6000)));
             }
-            update.set(TeamTaskEntity::getMetadata, metadata.toString())
-                    .set(TeamTaskEntity::getProgressStep, null)
+            update.set(TeamTaskEntity::getProgressStep, null)
                     .set(TeamTaskEntity::getProgressPercent, 0);
+        }
+        if (recovery != null || task.getReason() != null) {
+            update.set(TeamTaskEntity::getMetadata, metadata.toString());
         }
         if (resetBudget) {
             update.set(TeamTaskEntity::getReason, null).set(TeamTaskEntity::getDispatchCount, 0);
@@ -533,17 +563,28 @@ public class TeamTaskService {
      * Unlike a manual retry this deliberately preserves {@code dispatchCount},
      * so the existing dispatch circuit breaker remains the hard upper bound.
      */
+    @Transactional
     public boolean requeueUnusableResult(Long taskId, String reason) {
-        TeamTaskEntity task = taskMapper.selectById(taskId);
+        TeamTaskEntity task = taskMapper.selectOne(Wrappers.<TeamTaskEntity>lambdaQuery()
+                .eq(TeamTaskEntity::getId, taskId).last("FOR UPDATE"));
+        if (task == null || !TeamTaskStatus.IN_PROGRESS.equals(task.getStatus())) return false;
+        return requeueLocked(task, reason, parseMetadata(task.getMetadata()));
+    }
+
+    private boolean requeueLocked(TeamTaskEntity task, String reason, JSONObject metadata) {
+        Long taskId = task.getId();
+        metadata.set("retryCount", metadata.getInt("retryCount", 0) + 1);
+        metadata.set("retryReason", reason);
         boolean requeued = taskMapper.update(null, Wrappers.<TeamTaskEntity>lambdaUpdate()
                 .eq(TeamTaskEntity::getId, taskId)
                 .eq(TeamTaskEntity::getStatus, TeamTaskStatus.IN_PROGRESS)
                 .set(TeamTaskEntity::getStatus, TeamTaskStatus.PENDING)
                 .set(TeamTaskEntity::getOwnerAgentId, null)
                 .set(TeamTaskEntity::getLockExpiresAt, null)
+                .set(TeamTaskEntity::getMetadata, metadata.toString())
                 .set(TeamTaskEntity::getReason, reason)) == 1;
         if (requeued) {
-            recordEvent(task == null ? null : task.getTeamId(), taskId,
+            recordEvent(task.getTeamId(), taskId,
                     TeamTaskEventEntity.RETRIED, AUTHOR_SYSTEM, null, reason);
             projectTask(taskId);
         }

@@ -7,6 +7,10 @@ import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -39,28 +43,88 @@ public class ProviderHealthTracker {
     private final ProviderHealthProperties props;
     private final ConcurrentHashMap<String, AtomicLong> consecutiveFailures = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> cooldownUntilMs = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, java.util.concurrent.Semaphore> requestSlots = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Semaphore> requestSlots = new ConcurrentHashMap<>();
+
+    public enum AdmissionState { ACTIVE, QUEUED, TIMED_OUT }
+
+    /** A worker conversation owns this observation for exactly one dispatch attempt. */
+    public final class AdmissionObservation implements AutoCloseable {
+        private final String conversationId;
+        private final Runnable changed;
+        private volatile AdmissionState state = AdmissionState.ACTIVE;
+
+        private AdmissionObservation(String conversationId, Runnable changed) {
+            this.conversationId = conversationId;
+            this.changed = changed;
+        }
+
+        public AdmissionState state() { return state; }
+
+        private void update(AdmissionState next) {
+            if (state == next) return;
+            state = next;
+            try {
+                changed.run();
+            } catch (RuntimeException ex) {
+                log.debug("Model admission notification failed for {}", conversationId, ex);
+            }
+        }
+
+        @Override public void close() {
+            observations.remove(conversationId, this);
+        }
+    }
+
+    private final Map<String, AdmissionObservation> observations = new ConcurrentHashMap<>();
+
+    public AdmissionObservation observeAdmission(String conversationId, Runnable changed) {
+        var observation = new AdmissionObservation(conversationId, changed);
+        observations.put(conversationId, observation);
+        return observation;
+    }
+
+    public boolean isQueued(String conversationId) {
+        var observation = conversationId == null ? null : observations.get(conversationId);
+        return observation != null && observation.state() == AdmissionState.QUEUED;
+    }
 
     /** Acquire across helper instances; hold until the entire stream terminates, not just headers. */
-    public RequestPermit acquireRequest(String providerId, java.util.function.BooleanSupplier cancelled)
+    public RequestPermit acquireRequest(String providerId, BooleanSupplier cancelled) throws InterruptedException {
+        return acquireRequest(providerId, cancelled, null);
+    }
+
+    public RequestPermit acquireRequest(String providerId, BooleanSupplier cancelled, String conversationId)
             throws InterruptedException {
-        if (providerId == null || providerId.isBlank()) return new RequestPermit(null);
+        var observation = conversationId == null ? null : observations.get(conversationId);
+        if (providerId == null || providerId.isBlank()) {
+            if (observation != null) observation.update(AdmissionState.ACTIVE);
+            return new RequestPermit(null);
+        }
         var slots = requestSlots.computeIfAbsent(providerId,
-                ignored -> new java.util.concurrent.Semaphore(props.getMaxConcurrentRequests(), true));
-        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(props.getAdmissionTimeoutMs());
-        while (true) {
-            if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Queued LLM call cancelled");
-            long remaining = deadline - System.nanoTime();
-            if (remaining <= 0) return null;
-            if (slots.tryAcquire(Math.min(remaining, java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(100)),
-                    java.util.concurrent.TimeUnit.NANOSECONDS)) {
-                var permit = new RequestPermit(slots);
-                if (cancelled.getAsBoolean()) {
-                    permit.close();
-                    throw new java.util.concurrent.CancellationException("Queued LLM call cancelled");
+                ignored -> new Semaphore(props.getMaxConcurrentRequests(), true));
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(props.getAdmissionTimeoutMs());
+        try {
+            while (true) {
+                if (cancelled.getAsBoolean()) throw new CancellationException("Queued LLM call cancelled");
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    if (observation != null) observation.update(AdmissionState.TIMED_OUT);
+                    return null;
                 }
-                return permit;
+                if (slots.tryAcquire(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS)) {
+                    var permit = new RequestPermit(slots);
+                    if (cancelled.getAsBoolean()) {
+                        permit.close();
+                        throw new CancellationException("Queued LLM call cancelled");
+                    }
+                    if (observation != null) observation.update(AdmissionState.ACTIVE);
+                    return permit;
+                }
+                if (observation != null) observation.update(AdmissionState.QUEUED);
             }
+        } catch (InterruptedException | CancellationException ex) {
+            if (observation != null) observation.update(AdmissionState.ACTIVE);
+            throw ex;
         }
     }
 

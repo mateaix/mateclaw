@@ -10,6 +10,7 @@ import TeamRunDeliverySummary from '@/components/team-run/TeamRunDeliverySummary
 import TeamTemplatePicker from './TeamTemplatePicker.vue'
 import { getActivePinia } from 'pinia'
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore'
+import TeamMemberActivity from '@/components/team-run/TeamMemberActivity.vue'
 import TeamRunEntryActions from '@/components/team-run/TeamRunEntryActions.vue'
 import TeamRunEntryLink from '@/components/team-run/TeamRunEntryLink.vue'
 import TeamRunsPanel from '@/components/team-run/TeamRunsPanel.vue'
@@ -158,12 +159,12 @@ onBeforeUnmount(() => {
       <p v-if="team.description" class="team-description">{{ team.description }}</p>
       <div v-if="expanded !== team.id && entriesByTeam.get(team.id)?.length" class="entry-progress">
         <div v-for="entry in entriesByTeam.get(team.id)?.slice(0, 3)" :key="entry.id" class="entry-item">
-          <TeamRunEntryLink :entry="entry" :can-act="canAct && team.status === 'active'" show-title @refresh="refreshAfterAction(entry, $event)" />
+          <TeamRunEntryLink :names="names" :entry="entry" :can-act="canAct && team.status === 'active'" show-title @refresh="refreshAfterAction(entry, $event)" />
         </div>
         <details v-if="(entriesByTeam.get(team.id)?.length || 0) > 3">
           <summary>{{ t('teamRuns.loadMore') }}</summary>
           <div v-for="entry in entriesByTeam.get(team.id)?.slice(3)" :key="entry.id" class="entry-item">
-            <TeamRunEntryLink :entry="entry" :can-act="canAct && team.status === 'active'" show-title @refresh="refreshAfterAction(entry, $event)" />
+            <TeamRunEntryLink :names="names" :entry="entry" :can-act="canAct && team.status === 'active'" show-title @refresh="refreshAfterAction(entry, $event)" />
           </div>
         </details>
       </div>
@@ -171,7 +172,7 @@ onBeforeUnmount(() => {
         :loading="history.loading.value" :has-more="!!history.nextCursor.value" :loading-more="history.loadingMore.value"
         @refresh="history.refresh" @load-more="history.loadMore" @select-run="openRun">
         <template #entry="{ run }">
-          <TeamRunEntryLink v-if="run.entry?.leadConversationId" :entry="run.entry" :can-act="canAct && team.status === 'active'" @refresh="refreshAfterAction(run.entry, $event)" />
+          <TeamRunEntryLink :names="names" v-if="run.entry?.leadConversationId" :entry="run.entry" :can-act="canAct && team.status === 'active'" @refresh="refreshAfterAction(run.entry, $event)" />
         </template>
       </TeamRunsPanel>
       <template v-if="expanded === team.id && history.selectedRun.value">
@@ -188,6 +189,7 @@ onBeforeUnmount(() => {
           </RouterLink>
           <TeamRunStatus :status="history.selectedRun.value.status" />
           <TeamRunProgress :progress="history.selectedRun.value.progress" />
+          <TeamMemberActivity :team-id="history.selectedRun.value.teamId" :rows="history.selectedRun.value.entry?.memberActivity" :names="names" :can-act="canAct && team.status === 'active'" />
           <TeamRunEntryActions v-if="canAct && team.status === 'active' && history.selectedRun.value.entry"
             :entry="history.selectedRun.value.entry" @refresh="refreshAfterAction(history.selectedRun.value.entry, $event)" />
           <TeamRunDeliverySummary :run="history.selectedRun.value" />

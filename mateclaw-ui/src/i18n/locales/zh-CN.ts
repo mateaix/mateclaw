@@ -645,6 +645,7 @@ export default {
     },
   },
   teamRuns: {
+    activity: { retryCount: '已重试 {n} 次', queued: '模型排队中', retrying: '重试中', interrupted: '分工中断', timeout: '等待模型超时', retryReason: '重试原因 · {reason}' },
     viewDivision: '查看岗位分工',
     vacant: '待分配',
     assignSlot: '分配负责人 · {subject}',
