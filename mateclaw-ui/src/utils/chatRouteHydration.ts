@@ -39,6 +39,7 @@ export function resolveConversationAgentSelection(options: {
 
 export function readTeamRunRouteQuery(query: Record<string, unknown>): {
   teamRunId?: string
+  historyRunId?: string
   taskId?: string
   teamId?: string
   leadConversationId?: string
@@ -51,6 +52,7 @@ export function readTeamRunRouteQuery(query: Record<string, unknown>): {
     : undefined
   return {
     ...(teamRunId ? { teamRunId } : {}),
+    ...(typeof query.historyRunId === 'string' && query.historyRunId ? { historyRunId: query.historyRunId } : {}),
     ...(taskId ? { taskId } : {}),
     ...(teamId ? { teamId } : {}),
     ...(leadConversationId ? { leadConversationId } : {}),
@@ -77,6 +79,16 @@ export function readLegacyWorkerRouteContext(
   }
 }
 
+// Keep a team entry recoverable from the server's conversation list as well as its URL.
+export function createChatConversationId(teamId?: string): string {
+  const prefix = teamId && /^\d+$/.test(teamId) ? `conv_team_${teamId}_` : 'conv_'
+  return prefix + Date.now() + '_' + Math.random().toString(36).slice(2, 8)
+}
+
+export function conversationTeamId(conversationId?: string): string | undefined {
+  return /^conv_team_(\d+)_/.exec(conversationId ?? '')?.[1]
+}
+
 export function buildChatRouteQuery(options: {
   currentQuery: Record<string, unknown>
   agentId?: string
@@ -89,10 +101,12 @@ export function buildChatRouteQuery(options: {
     || !currentConversationId
     || currentConversationId === options.conversationId
   const runQuery = preserveRunQuery ? readTeamRunRouteQuery(options.currentQuery) : {}
+  const teamId = conversationTeamId(options.conversationId)
   return {
     ...(options.agentId ? { agentId: options.agentId } : {}),
     ...(options.conversationId ? { conversationId: options.conversationId } : {}),
     ...runQuery,
+    ...(teamId ? { teamId } : {}),
   }
 }
 

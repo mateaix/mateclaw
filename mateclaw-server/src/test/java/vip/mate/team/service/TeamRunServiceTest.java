@@ -68,6 +68,26 @@ class TeamRunServiceTest {
     }
 
     @Test
+    void recoveryClearsPartialConclusionAndInvalidatesInFlightSynthesis() {
+        TeamRunEntity partial = run(TeamRunStatus.PARTIAL);
+        partial.setMetadata("{\"summaryEvidenceRevision\":3,\"summaryQuality\":\"fallback\",\"projectedOutcome\":\"partial\"}");
+        when(runMapper.selectOne(any())).thenReturn(partial);
+        when(runMapper.update(isNull(), any())).thenReturn(1);
+        assertTrue(service.resumeForRecovery(RUN_ID));
+        ArgumentCaptor<LambdaUpdateWrapper<TeamRunEntity>> update = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(runMapper).update(isNull(), update.capture());
+        assertTrue(update.getValue().getSqlSet().contains("final_summary"));
+        assertTrue(update.getValue().getParamNameValuePairs().containsValue("{\"summaryEvidenceRevision\":4}"));
+    }
+
+    @Test
+    void recoveryCannotReopenACancelledRun() {
+        when(runMapper.selectOne(any())).thenReturn(run(TeamRunStatus.CANCELLED));
+        assertFalse(service.resumeForRecovery(RUN_ID));
+        verify(runMapper, never()).update(isNull(), any());
+    }
+
+    @Test
     void startRunValidatesActiveTeamWorkspaceAndLead() {
         when(teamService.getTeam(TEAM_ID)).thenReturn(team(TeamService.STATUS_PAUSED, WORKSPACE_ID, LEAD_ID));
         assertThrows(IllegalArgumentException.class, () -> service.startRun(command().build()));

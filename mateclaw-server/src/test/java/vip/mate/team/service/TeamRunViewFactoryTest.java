@@ -53,6 +53,65 @@ class TeamRunViewFactoryTest {
     }
 
     @Test
+    void planningEntriesExposeOnlyOutstandingStaffingAndConfirmation() {
+        var run = run(TeamDispatchPlan.metadata(List.of("Assigned", "Vacant"), "Approve the budget?"));
+        run.setStatus(TeamRunStatus.PLANNING);
+        var assigned = task(101L, 201L, null);
+        assigned.setSubject("Assigned");
+        var progress = new TeamRunView.Progress(1, 0, 0, 0, 0);
+        for (boolean full : List.of(false, true)) {
+            var entry = TeamRunViewFactory.create(run, TeamRunStatus.PLANNING, progress, List.of(assigned), full).getEntry();
+            assertEquals(List.of("Vacant"), entry.vacantSubjects());
+            assertEquals("Approve the budget?", entry.dispatchQuestion());
+        }
+        run.setStatus(TeamRunStatus.RUNNING);
+        var active = TeamRunViewFactory.create(run, TeamRunStatus.RUNNING, progress, List.of(assigned), false).getEntry();
+        assertEquals(List.of(), active.vacantSubjects());
+        assertNull(active.dispatchQuestion());
+    }
+
+    @Test
+    void recoverySurvivesBothDetailAndSummaryReads() {
+        TeamTaskEntity retry = task(101L, 201L, "{\"recoveryRevision\":1,\"recoveryInformation\":\"additional input\"}");
+        retry.setStatus(TeamTaskStatus.IN_PROGRESS);
+        TeamTaskEntity done = task(102L, 202L, null);
+        for (boolean includeTasks : List.of(false, true)) {
+            TeamRunView view = TeamRunViewFactory.create(run("{}"), TeamRunStatus.RUNNING,
+                    new TeamRunView.Progress(2, 1, 0, 0, 50), List.of(retry, done), includeTasks);
+            assertEquals(List.of(true, false), view.contributions().stream()
+                    .map(TeamRunView.MemberContribution::recovered).toList());
+        }
+    }
+
+    @Test
+    void entryKeepsConcurrentRetryAndAttentionSubjectsDistinctFromAConclusion() {
+        TeamTaskEntity retry = task(101L, 201L, "{\"recoveryRevision\":1}");
+        retry.setStatus(TeamTaskStatus.PENDING);
+        retry.setSubject("Recalculate B");
+        TeamTaskEntity interrupted = task(102L, 202L, null);
+        interrupted.setStatus(TeamTaskStatus.FAILED);
+        interrupted.setSubject("Review A");
+        TeamRunEntity run = run("{}");
+        var tasks = List.of(interrupted, retry);
+        for (boolean full : List.of(false, true)) {
+            var entry = TeamRunViewFactory.create(run, TeamRunStatus.RUNNING,
+                    new TeamRunView.Progress(2, 0, 1, 0, 0), tasks, full).getEntry();
+            assertEquals(List.of(new TeamRunView.InterruptedTask(102L, "Review A", TeamTaskStatus.FAILED,
+                    interrupted.getReason(), interrupted.getConversationId())), entry.interruptedTasks());
+            assertEquals(List.of("Review A"), entry.attention());
+            assertEquals(List.of("Recalculate B"), entry.retrying());
+            assertEquals(false, entry.hasConclusion());
+        }
+        run.setFinalSummary("Choose B");
+        var finished = TeamRunViewFactory.create(run, TeamRunStatus.COMPLETED,
+                new TeamRunView.Progress(2, 2, 0, 0, 100), tasks, false).getEntry();
+        assertEquals(List.of(), finished.interruptedTasks());
+        assertEquals(List.of(), finished.attention());
+        assertEquals(List.of(), finished.retrying());
+        assertEquals(true, finished.hasConclusion());
+    }
+
+    @Test
     void fullAndSummaryOutcomeQualityUseStableTaskStatusEvidence() {
         TeamTaskEntity completed = task(101L, 201L, null);
         completed.setResult("available only in full projection");

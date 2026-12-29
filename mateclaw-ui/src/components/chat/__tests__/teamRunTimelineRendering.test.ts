@@ -20,7 +20,7 @@ vi.mock('../TeamAnnouncePanel.vue', () => ({
 vi.mock('@/composables/chat/useStickToBottom', () => ({
   useStickToBottom: () => ({
     scrollRef: { value: null }, contentRef: { value: null }, isAtBottom: { value: true },
-    escapedFromLock: { value: false }, scrollToBottom: vi.fn(), resetLock: vi.fn(),
+    escapedFromLock: { value: false }, scrollToBottom: vi.fn(), stopScroll: vi.fn(), resetLock: vi.fn(),
   }),
 }))
 
@@ -98,6 +98,20 @@ describe('MessageList team run timeline', () => {
     expect(Array.from(host.querySelectorAll('[data-message-id]')).map(node => node.getAttribute('data-message-id'))).toEqual(['1', '3'])
     expect(host.querySelector('[data-team-run-toggle]')?.getAttribute('aria-expanded')).toBe('true')
     expect(host.textContent).toContain('Launch research')
+  })
+
+  it('focuses the selected progress card when several runs share a conversation', async () => {
+    const previous = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = vi.fn()
+    try {
+      const host = mount({ messages: [], teamRuns: [run(), run({ id: '11' })],
+        focusRunId: '10', expandedTeamRunId: '10' })
+      await nextTick()
+      expect(document.activeElement).toBe(host.querySelector('[data-run-card="10"]'))
+      expect(host.querySelector('[data-run-card="11"] button')?.getAttribute('aria-expanded')).toBe('false')
+    } finally {
+      HTMLElement.prototype.scrollIntoView = previous
+    }
   })
 
   it('renders one expandable run card for ten tasks and replayed lifecycle messages', async () => {

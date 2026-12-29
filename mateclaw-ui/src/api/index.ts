@@ -1064,7 +1064,27 @@ export interface TeamTaskEvent {
 
 const TEAM_TASK_READ_TIMEOUT_MS = 15_000
 
+export interface TeamTemplateEntry { id: string; name: string; description?: string }
+
+export interface TeamTemplateRole {
+  key: string
+  title: string
+  duty: string
+  suggestedId: string | null
+  candidates: { id: string; name: string }[]
+}
+
 export const teamApi = {
+  teamTemplates: (language: string) => http.get<unknown, { data: TeamTemplateEntry[] }>('/teams/templates', {
+    headers: { 'Accept-Language': language },
+  }),
+  templateRoles: (key: string, language: string) => http.get<unknown, { data: TeamTemplateRole[] }>(`/teams/templates/${encodeURIComponent(key)}`, {
+    headers: { 'Accept-Language': language },
+  }),
+  createFromTemplate: (key: string, requestId: string, assignments: Record<string, string>, language: string) =>
+    http.post<unknown, { data: AgentTeam }>(`/teams/templates/${encodeURIComponent(key)}`, { requestId, assignments }, {
+      headers: { 'Accept-Language': language },
+    }),
   list: () => http.get('/teams'),
   get: (id: string) => http.get(`/teams/${id}`),
   create: (data: {
@@ -1120,6 +1140,8 @@ export const teamApi = {
     http.post(`/teams/${id}/tasks/${taskId}/worker/feedback`, { message }),
   rejectTask: (id: string, taskId: string, reason?: string) =>
     http.post(`/teams/${id}/tasks/${taskId}/reject`, { reason }),
+  recoverTask: (teamId: string, taskId: string, runId: string, revision: number, information: string) =>
+    http.post(`/teams/${teamId}/tasks/${taskId}/recover`, { runId, revision, information }),
   retryTask: (id: string, taskId: string) => http.post(`/teams/${id}/tasks/${taskId}/retry`),
   cancelTask: (id: string, taskId: string, reason?: string) =>
     http.post(`/teams/${id}/tasks/${taskId}/cancel`, { reason }),
@@ -1172,13 +1194,29 @@ export interface TeamRunTask {
 export type TeamRunOutcomeQuality = 'synthesized' | 'fallback' | 'partial' | 'pending'
 export type TeamRunLivenessState = 'live' | 'quiet' | 'stalled' | 'terminal'
 export interface TeamRunDeliverable { id: string; name: string; url: string; type: string; sourceTaskIds: string[]; sourceAgentIds: string[]; createdAt: string | null; verificationStatus: string }
-export interface TeamRunContribution { taskId: string; agentId: string; subject: string; status: string; durationSeconds: number | null; lastActivityAt: string | null; resultSummary: string | null; conversationId: string | null }
+export interface TeamRunContribution { recovered?: boolean; taskId: string; agentId: string; subject: string; status: string; durationSeconds: number | null; lastActivityAt: string | null; resultSummary: string | null; conversationId: string | null }
 export interface TeamRunAttentionItem { id: string; type: string; severity: string; priority: number; taskId: string | null; message: string; createdAt: string | null }
 export interface TeamRunLiveness { state: TeamRunLivenessState; lastActivityAt: string | null }
 export interface TeamRunMetrics { durationSeconds: number | null; totalTasks: number; completedTasks: number; failedTasks: number; deliverableCount: number }
+export type InterruptedTeamTask = Pick<TeamRunTask, 'id' | 'subject' | 'status' | 'reason' | 'conversationId'>
+export interface TeamRunEntry {
+  vacantSubjects?: string[]
+  dispatchQuestion?: string | null
+  interruptedTasks?: InterruptedTeamTask[]
+  id: string
+  teamId: string
+  leadAgentId: string
+  leadConversationId: string
+  title: string
+  status: TeamRunStatus
+  attention: string[]
+  retrying: string[]
+  hasConclusion: boolean
+}
 export interface TeamRunPage { items: TeamRun[]; nextCursor: string | null }
 
 export interface TeamRun {
+  entry?: TeamRunEntry
   id: string
   teamId: string
   workspaceId: string
@@ -1208,7 +1246,20 @@ export interface TeamRun {
 
 const TEAM_RUN_READ_TIMEOUT_MS = 15_000
 
+export interface TeamStaffingOptions {
+  division: { subject: string; title: string; duty: string | null; assignee: string | null }[]
+  role: { subject: string; title: string; duty: string }
+  employees: { id: string; name: string; duty: string | null; onTeam: boolean }[]
+  suggestedId: string | null
+}
+
 export const teamRunApi = {
+  roster: () => http.get<unknown, { data: TeamRunEntry[] }>('/team-runs/roster', { timeout: TEAM_RUN_READ_TIMEOUT_MS }),
+  staffing: (runId: string, subject: string) =>
+    http.get<TeamStaffingOptions>(`/team-runs/${runId}/staffing`, { params: { subject } }),
+  assign: (runId: string, subject: string, employee: string, requestId: string) =>
+    http.post(`/team-runs/${runId}/staffing`, { subject, employee, requestId }),
+  confirmDispatch: (runId: string) => http.post(`/team-runs/${runId}/confirm-dispatch`),
   get: (runId: string) => http.get(`/team-runs/${runId}`, { timeout: TEAM_RUN_READ_TIMEOUT_MS }),
   listByTeamPage: (
     teamId: string,

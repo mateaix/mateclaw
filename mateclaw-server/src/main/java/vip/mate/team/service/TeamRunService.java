@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import vip.mate.team.model.AgentTeamEntity;
 import vip.mate.team.model.TeamRunCreateCommand;
 import vip.mate.team.model.TeamRunEntity;
@@ -17,16 +18,17 @@ import vip.mate.team.model.TeamTaskStatus;
 import vip.mate.team.repository.TeamRunMapper;
 import vip.mate.team.repository.TeamTaskMapper;
 
-import java.time.LocalDateTime;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collection;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /** Owns team run creation, lifecycle transitions, authorization, and reads. */
@@ -187,6 +189,13 @@ public class TeamRunService {
         return new RunPage(items, hasMore && last != null ? encodeCursor(last) : null);
     }
 
+    public List<TeamRunView.Entry> rosterEntries(Long workspaceId) {
+        return summaryViews(runMapper.rosterRuns(workspaceId)).stream().map(TeamRunView::getEntry)
+                .filter(entry -> !entry.attention().isEmpty() || !entry.retrying().isEmpty() || entry.hasConclusion()
+                        || TeamRunStatus.RUNNING.equals(entry.status()) || TeamRunStatus.FINALIZING.equals(entry.status()))
+                .toList();
+    }
+
     private List<TeamRunView> summaryViews(List<TeamRunEntity> runs) {
         Map<Long, List<TeamTaskEntity>> tasksByRun = summaryTasks(runs);
         return runs.stream().map(run -> {
@@ -258,6 +267,12 @@ public class TeamRunService {
         if (!TeamRunStatus.PLANNING.equals(run.getStatus())) {
             return new SealResult(run, false);
         }
+        TeamDispatchPlan plan = TeamDispatchPlan.from(run);
+        if (plan.question() != null) throw new IllegalStateException("Waiting for user confirmation: " + plan.question());
+        if (!plan.subjects().isEmpty()) {
+            List<String> missing = plan.unassigned(tasksForRun(runId));
+            if (!missing.isEmpty()) throw new IllegalStateException("Assignments still needed for " + missing);
+        }
         long taskCount = taskMapper.selectCount(Wrappers.<TeamTaskEntity>lambdaQuery()
                 .eq(TeamTaskEntity::getRunId, runId));
         if (taskCount == 0) {
@@ -280,6 +295,26 @@ public class TeamRunService {
             return new SealResult(current, false);
         }
         throw new IllegalStateException("failed to seal team run: " + runId);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public SealResult confirmDispatch(Long runId, Long workspaceId) {
+        teamService.lockTeam(requireRun(runId, workspaceId).getTeamId());
+        TeamRunEntity run = requireRun(runId, workspaceId);
+        TeamDispatchPlan plan = TeamDispatchPlan.from(run);
+        if (!TeamRunStatus.PLANNING.equals(run.getStatus()) || plan.question() == null) {
+            return new SealResult(run, false);
+        }
+        JSONObject metadata = metadata(run.getMetadata());
+        metadata.remove("dispatchQuestion");
+        String confirmed = metadata.toString();
+        int changed = runMapper.update(null, Wrappers.<TeamRunEntity>lambdaUpdate()
+                .eq(TeamRunEntity::getId, runId).eq(TeamRunEntity::getStatus, TeamRunStatus.PLANNING)
+                .set(TeamRunEntity::getMetadata, confirmed));
+        if (changed != 1) return new SealResult(requireRun(runId, workspaceId), false);
+        run.setMetadata(confirmed);
+        if (!plan.unassigned(tasksForRun(runId)).isEmpty()) return new SealResult(run, false);
+        return sealRunWithResult(runId, workspaceId);
     }
 
     @Transactional
@@ -308,7 +343,7 @@ public class TeamRunService {
         if (!TeamRunStatus.FINALIZING.equals(run.getStatus())) {
             throw new IllegalStateException("team run is not finalizing: " + runId);
         }
-        if (!java.util.Objects.equals(expectedMetadata, run.getMetadata())) {
+        if (!Objects.equals(expectedMetadata, run.getMetadata())) {
             throw new IllegalStateException("team run evidence changed during summary: " + runId);
         }
         String outcome = metadata(run.getMetadata()).getStr("projectedOutcome");
@@ -381,7 +416,7 @@ public class TeamRunService {
         return TeamRunViewFactory.create(run, projection.status(), projection.progress(), tasks, true);
     }
 
-    private List<TeamTaskEntity> tasksForRun(Long runId) {
+    List<TeamTaskEntity> tasksForRun(Long runId) {
         return taskMapper.selectList(Wrappers.<TeamTaskEntity>lambdaQuery()
                 .eq(TeamTaskEntity::getRunId, runId)
                 .orderByAsc(TeamTaskEntity::getTaskNumber));
@@ -424,6 +459,25 @@ public class TeamRunService {
         String title = command.getTitle() == null || command.getTitle().isBlank()
                 ? command.getObjective().trim() : command.getTitle().trim();
         return title.length() <= MAX_TITLE_LENGTH ? title : title.substring(0, MAX_TITLE_LENGTH);
+    }
+
+    /** Invalidate any partial conclusion in the same transaction as the task retry. */
+    boolean resumeForRecovery(Long runId) {
+        TeamRunEntity run = runMapper.selectOne(Wrappers.<TeamRunEntity>lambdaQuery()
+                .eq(TeamRunEntity::getId, runId).last("FOR UPDATE"));
+        if (run == null || TeamRunStatus.CANCELLED.equals(run.getStatus())
+                || TeamRunStatus.COMPLETED.equals(run.getStatus()) || TeamRunStatus.PLANNING.equals(run.getStatus())) return false;
+        JSONObject metadata = metadata(run.getMetadata());
+        metadata.remove("projectedOutcome");
+        metadata.remove("summaryQuality");
+        metadata.remove("summaryFailureReason");
+        metadata.set("summaryEvidenceRevision", metadata.getLong("summaryEvidenceRevision", 0L) + 1);
+        return runMapper.update(null, Wrappers.<TeamRunEntity>lambdaUpdate()
+                .eq(TeamRunEntity::getId, runId)
+                .set(TeamRunEntity::getStatus, TeamRunStatus.RUNNING)
+                .set(TeamRunEntity::getMetadata, metadata.toString())
+                .set(TeamRunEntity::getFinalSummary, null)
+                .set(TeamRunEntity::getCompletedAt, null)) == 1;
     }
 
     private JSONObject metadata(String value) {

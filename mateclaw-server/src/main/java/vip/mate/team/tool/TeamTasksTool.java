@@ -1,7 +1,6 @@
 package vip.mate.team.tool;
 
-import vip.mate.decision.api.DecisionRecordingException;
-
+import cn.hutool.json.JSONObject;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ToolContext;
@@ -11,21 +10,26 @@ import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import vip.mate.agent.model.AgentEntity;
 import vip.mate.agent.repository.AgentMapper;
+import vip.mate.decision.api.DecisionRecordingException;
 import vip.mate.team.model.AgentTeamEntity;
-import vip.mate.team.model.TeamTaskCommentEntity;
 import vip.mate.team.model.TeamRunCreateCommand;
 import vip.mate.team.model.TeamRunEntity;
+import vip.mate.team.model.TeamTaskCommentEntity;
 import vip.mate.team.model.TeamTaskCreateCommand;
 import vip.mate.team.model.TeamTaskEntity;
 import vip.mate.team.model.TeamTaskEventEntity;
 import vip.mate.team.model.TeamTaskStatus;
+import vip.mate.team.service.TeamCoordinatorPolicy;
+import vip.mate.team.service.TeamDispatchPlan;
+import vip.mate.team.service.TeamDispatchPlan.StaffingRole;
 import vip.mate.team.service.TeamDispatchService;
 import vip.mate.team.service.TeamEventChannel;
-import vip.mate.team.service.TeamService;
 import vip.mate.team.service.TeamRunService;
+import vip.mate.team.service.TeamService;
 import vip.mate.team.service.TeamTaskService;
 import vip.mate.team.service.TeamWorkerConversationGovernanceService;
 import vip.mate.tool.builtin.ToolExecutionContext;
+import vip.mate.tool.mcp.runtime.McpToolResultCapture;
 import vip.mate.workspace.conversation.ConversationService;
 import vip.mate.workspace.conversation.model.ConversationEntity;
 import vip.mate.workspace.conversation.model.MessageEntity;
@@ -34,8 +38,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
@@ -111,7 +115,7 @@ public class TeamTasksTool {
             Integer percent,
             @ToolParam(description = "progress: one-line description of the current step", required = false)
             String step,
-            @ToolParam(description = "comment/cancel: comment text or cancellation reason", required = false)
+            @ToolParam(description = "comment/cancel: comment or cancellation reason. start_run: put the yes/no question here if human consent is needed BEFORE dispatch. With staffingRoles this field is required: use the question or auto for automatic dispatch after staffing", required = false)
             String text,
             @ToolParam(description = "comment: 'note' (default) or 'blocker' to escalate to the lead", required = false)
             String type,
@@ -123,6 +127,10 @@ public class TeamTasksTool {
             String acceptanceCriteria,
             @ToolParam(description = "create: optional constraints for the saved task briefing", required = false)
             String constraints,
+            @ToolParam(description = "start_run: full list of unique task titles. Create each using its exact title; dispatch is automatic when all have assignees.", required = false)
+            List<String> plannedSubjects,
+            @ToolParam(description = "start_run: only for vacant roles or tasks whose assignee the user wants to choose. For each give exact planned subject, job title and self-contained duty including inputs. These tasks wait for selection on the progress card. When every task is listed here, plannedSubjects can be omitted. For mixed batches plannedSubjects must include every task.", required = false)
+            List<StaffingRole> staffingRoles,
             @Nullable ToolContext ctx) {
 
         String conversationId = ToolExecutionContext.conversationId(ctx);
@@ -148,7 +156,7 @@ public class TeamTasksTool {
         try {
             return switch (action == null ? "" : action) {
                 case "start_run" -> startRun(team, agentId, isLead, workspaceId,
-                        conversationId, title, objective, ctx);
+                        conversationId, title, objective, plannedSubjects, staffingRoles, text, ctx);
                 case "list" -> renderBoard(team);
                 case "get" -> renderDetail(team, parseId(taskId, "taskId"));
                 case "output" -> renderOutput(team, workspaceId, parseId(taskId, "taskId"));
@@ -183,9 +191,13 @@ public class TeamTasksTool {
 
     private String startRun(AgentTeamEntity team, Long agentId, boolean isLead,
                             Long workspaceId, String conversationId, String title,
-                            String objective, @Nullable ToolContext ctx) {
+                            String objective, List<String> plannedSubjects, List<StaffingRole> staffingRoles, String question, @Nullable ToolContext ctx) {
         if (!isLead) {
             return "Error: only the team lead can start runs.";
+        }
+        String plan = TeamDispatchPlan.metadata(plannedSubjects, question, staffingRoles);
+        if (plan == null && TeamCoordinatorPolicy.enabled(team.getSettings())) {
+            return "Error: provide plannedSubjects listing the exact task titles before assigning them.";
         }
         TeamRunEntity run = runService.startRun(TeamRunCreateCommand.builder()
                 .teamId(team.getId())
@@ -194,8 +206,12 @@ public class TeamTasksTool {
                 .leadConversationId(conversationId)
                 .originMessageId(ToolExecutionContext.originMessageId(ctx))
                 .title(title)
+                .metadata(plan)
                 .objective(objective)
                 .build());
+        if (plan != null) {
+            eventChannel.publishRunEvent(runService.getRun(run.getId(), workspaceId), "team_run_created", Map.of());
+        }
         return String.valueOf(run.getId());
     }
 
@@ -231,7 +247,7 @@ public class TeamTasksTool {
                 + ". Status: " + task.getStatus()
                 + (TeamTaskStatus.BLOCKED.equals(task.getStatus())
                         ? " (starts automatically once its prerequisites finish)." : ".")
-                + " Seal the run after all tasks are staged.";
+                + " Stage any remaining planned tasks now.";
     }
 
     private String deliverableMetadata(String subject, String description) {
@@ -240,7 +256,7 @@ public class TeamTasksTool {
         if (!DELIVERABLE_REQUEST.matcher(taskText).find()) {
             return null;
         }
-        return new cn.hutool.json.JSONObject()
+        return new JSONObject()
                 .set("deliverableRequired", true)
                 .toString();
     }
@@ -282,7 +298,7 @@ public class TeamTasksTool {
     }
 
     private static String failure(ToolContext ctx, String message) {
-        var capture = vip.mate.tool.mcp.runtime.McpToolResultCapture.from(ctx);
+        var capture = McpToolResultCapture.from(ctx);
         if (capture != null) capture.recordFailure(message);
         return message;
     }

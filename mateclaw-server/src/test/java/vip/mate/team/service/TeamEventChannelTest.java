@@ -43,6 +43,7 @@ class TeamEventChannelTest {
         verify(streamTracker).broadcastObject(
                 eq("team-events-" + TEAM_ID), eq("team_task_created"), payload.capture());
         Map<?, ?> data = (Map<?, ?>) payload.getValue();
+        assertEquals(LEAD_CONVERSATION_ID, data.get("leadConversationId"));
         assertEquals(String.valueOf(RUN_ID), data.get("runId"));
         assertEquals(String.valueOf(TEAM_ID), data.get("teamId"));
     }

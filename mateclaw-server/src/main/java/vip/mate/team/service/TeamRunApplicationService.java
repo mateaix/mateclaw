@@ -5,6 +5,8 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vip.mate.team.event.TeamRunCancelCommittedIntent;
+import vip.mate.team.event.TeamTasksDelegatedEvent;
+import org.springframework.transaction.annotation.Isolation;
 import vip.mate.team.model.TeamRunView;
 import vip.mate.team.model.TeamTaskEntity;
 import vip.mate.team.model.TeamTaskStatus;
@@ -20,6 +22,13 @@ public class TeamRunApplicationService {
     private final TeamRunService runService;
     private final TeamTaskService taskService;
     private final ApplicationEventPublisher events;
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public TeamRunView confirmDispatch(Long runId, Long workspaceId) {
+        var result = runService.confirmDispatch(runId, workspaceId);
+        if (result.transitioned()) events.publishEvent(new TeamTasksDelegatedEvent(result.run().getTeamId()));
+        return runService.buildView(result.run());
+    }
 
     @Transactional
     public TeamRunView cancelRun(Long runId, Long workspaceId, String reason) {

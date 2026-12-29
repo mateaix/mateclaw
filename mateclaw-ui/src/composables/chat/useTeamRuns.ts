@@ -11,6 +11,7 @@ export interface TeamRunsDependencies {
 }
 
 export interface UseTeamRunsOptions {
+  teamId?: MaybeRefOrGetter<string | undefined>
   linkedRunId?: MaybeRefOrGetter<string | undefined>
   dependencies?: TeamRunsDependencies
 }
@@ -77,7 +78,10 @@ export function useTeamRuns(
 
   const ensureSubscriptions = () => {
     const subscriptionGeneration = generation
-    for (const teamId of new Set(runs.value.map(run => run.teamId))) {
+    const teamIds = new Set(runs.value.map(run => run.teamId))
+    const currentTeam = toValue(options.teamId)
+    if (currentTeam) teamIds.add(currentTeam)
+    for (const teamId of teamIds) {
       if (subscriptions.has(teamId)) continue
       subscriptions.set(teamId, dependencies.subscribe(teamId, (event) => {
         if (!stopped && subscriptionGeneration === generation) handleEvent(event)
@@ -139,14 +143,18 @@ export function useTeamRuns(
     const terminalEvent = ['completed', 'failed', 'cancelled', 'stopped'].includes(
       typeof event.data.status === 'string' ? event.data.status : '',
     ) || ['team_run_completed', 'team_run_failed', 'team_run_cancelled', 'team_run_stopped'].includes(event.event)
-    void refreshRun(runId, terminalEvent)
+    const taskTransition = ['team_task_retried', 'team_task_dispatched', 'team_task_failed',
+      'team_task_completed', 'team_task_awaiting_approval', 'team_task_in_review'].includes(event.event)
+    void refreshRun(runId, terminalEvent || taskTransition)
   }
 
   const refresh = async () => {
     const activeGeneration = ++generation
+    runs.value = []
     nextCursor.value = null
     loadingMore.value = false
     cleanupSubscriptions()
+    ensureSubscriptions()
     inFlight.clear()
     trailingRefresh.clear()
     loading.value = true
@@ -165,7 +173,7 @@ export function useTeamRuns(
       const linked = linkedResult.status === 'fulfilled' && linkedResult.value
         ? dataOf(linkedResult.value)
         : undefined
-      runs.value = uniqueRuns([...listed, ...(linked ? [linked] : [])])
+      runs.value = uniqueRuns([...listed, ...(linked ? [linked] : []), ...runs.value])
       if (linkedResult.status === 'rejected') error.value = linkedResult.reason
       else if (listedResult.status === 'rejected') error.value = listedResult.reason
       ensureSubscriptions()
@@ -196,7 +204,7 @@ export function useTeamRuns(
   }
 
   const stopWatch = watch(
-    [() => toValue(conversationId), () => options.linkedRunId ? toValue(options.linkedRunId) : undefined],
+    [() => toValue(conversationId), () => toValue(options.teamId), () => options.linkedRunId ? toValue(options.linkedRunId) : undefined],
     () => { void refresh() },
     { immediate: true },
   )

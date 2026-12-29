@@ -25,6 +25,26 @@ function axiosResponse<T>(data: T): AxiosResponse<T> {
 }
 
 describe('useTeamRuns', () => {
+  it('shows the first live run even if the initial empty page arrives later', async () => {
+    let resolvePage!: (page: TeamRun[]) => void
+    let onEvent!: (event: TeamBoardEvent) => void
+    const dependencies: TeamRunsDependencies = {
+      listByConversation: () => new Promise(resolve => { resolvePage = resolve }),
+      getRun: vi.fn(async () => run('first')),
+      subscribe: (_team, handler) => { onEvent = handler; return vi.fn() },
+    }
+    const scope = effectScope()
+    const state = scope.run(() => useTeamRuns(ref('lead'), { teamId: 'team-1', dependencies }))!
+    onEvent({ event: 'team_run_created', data: { runId: 'other', leadConversationId: 'different' } })
+    expect(dependencies.getRun).not.toHaveBeenCalled()
+    onEvent({ event: 'team_run_created', data: { runId: 'first', leadConversationId: 'lead' } })
+    await flush()
+    resolvePage([])
+    await flush()
+    expect(state.runs.value.map(item => item.id)).toEqual(['first'])
+    scope.stop()
+  })
+
   it('uses the paged conversation API for the first page and cursor continuation', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline SSE fixture'))
     const page = vi.spyOn(teamRunApi, 'listByConversationPage')
@@ -186,7 +206,8 @@ describe('useTeamRuns', () => {
     scope.stop()
   })
 
-  it('performs a trailing detail refresh when a terminal event arrives in flight', async () => {
+  it.each(['team_run_completed', 'team_task_retried', 'team_task_dispatched'])(
+    'refreshes again when %s arrives during a stale detail read', async event => {
     let onEvent: ((event: TeamBoardEvent) => void) | undefined
     let resolveStale!: (value: { data: TeamRun }) => void
     let resolveTerminal!: (value: { data: TeamRun }) => void
@@ -204,15 +225,16 @@ describe('useTeamRuns', () => {
     await flush()
 
     onEvent!({ event: 'team_run_progress', data: { runId: '10' } })
-    onEvent!({ event: 'team_run_completed', data: { runId: '10', status: 'completed' } })
+    onEvent!({ event, data: { runId: '10' } })
     expect(dependencies.getRun).toHaveBeenCalledTimes(1)
 
     resolveStale({ data: run('10') })
     await flush()
     expect(dependencies.getRun).toHaveBeenCalledTimes(2)
-    resolveTerminal({ data: run('10', 'team-1', 'completed') })
+    const latest = event === 'team_run_completed' ? 'completed' : 'running'
+    resolveTerminal({ data: run('10', 'team-1', latest) })
     await flush()
-    expect(state.runs.value[0].status).toBe('completed')
+    expect(state.runs.value[0].status).toBe(latest)
     scope.stop()
   })
 

@@ -170,12 +170,24 @@ final class TeamRunViewFactory {
         return tasks.stream().map(task -> new TeamRunView.MemberContribution(task.getId(),
                 task.getAssigneeAgentId(), task.getSubject(), task.getStatus(),
                 durationSeconds(task.getCreateTime(), task.getUpdateTime()), task.getUpdateTime(),
-                summarize(task.getResult()), task.getConversationId())).toList();
+                summarize(task.getResult()), task.getConversationId(),
+                metadata(task.getMetadata()).getInt("recoveryRevision", 0) > 0)).toList();
     }
 
     private static List<TeamRunView.AttentionItem> attentionItems(TeamRunEntity run,
                                                                   List<TeamTaskEntity> tasks) {
         List<TeamRunView.AttentionItem> items = new ArrayList<>();
+        if (TeamRunStatus.PLANNING.equals(run.getStatus())) {
+            TeamDispatchPlan plan = TeamDispatchPlan.from(run);
+            if (plan.question() != null) {
+                items.add(new TeamRunView.AttentionItem("dispatch-confirmation", "dispatch_confirmation",
+                        "action", -1, null, plan.question(), run.getUpdateTime()));
+            }
+            for (String subject : plan.unassigned(tasks)) {
+                items.add(new TeamRunView.AttentionItem("assignment:" + subject, "missing_assignee",
+                        "action", 0, null, subject, run.getUpdateTime()));
+            }
+        }
         for (TeamTaskEntity task : tasks) {
             String type = switch (task.getStatus()) {
                 case TeamTaskStatus.AWAITING_APPROVAL -> replayOutcomeUncertain(task)

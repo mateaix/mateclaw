@@ -14,6 +14,7 @@ export function useChatTeam(
   agentId: Ref<string | number>,
   workspaceId: Ref<string | number>,
   worker: Ref<boolean>,
+  requestedTeamId?: Ref<string | undefined>,
 ) {
   const team = ref<AgentTeam | null>(null),
     members = ref<ChatTeamMember[]>([]),
@@ -30,8 +31,8 @@ export function useChatTeam(
     document.removeEventListener('visibilitychange', refreshCurrent)
   }
   watch(
-    [agentId, workspaceId, worker],
-    ([agent, workspace, isWorker]) => {
+    [agentId, workspaceId, worker, () => requestedTeamId?.value] as const,
+    ([agent, workspace, isWorker, targetId]) => {
       cleanup()
       const token = ++generation
       team.value = null
@@ -50,12 +51,10 @@ export function useChatTeam(
         }
         running = true
         try {
-          const list = await teamApi.list()
+          const id = targetId || ((await teamApi.list()).data as TeamVO[])
+            .find(v => v.team.leadAgentId === String(agent))?.team.id
           if (!valid()) return
-          const found = (list.data as TeamVO[]).find(
-            (v) => v.team.leadAgentId === String(agent),
-          )
-          if (!found) {
+          if (!id) {
             team.value = null
             members.value = []
             stop?.()
@@ -63,10 +62,10 @@ export function useChatTeam(
             subscribedId = ''
             return
           }
-          const detail = await teamApi.get(found.team.id)
+          const detail = await teamApi.get(id)
           if (!valid()) return
           const data = detail.data as { team: TeamVO; members: TeamMemberVO[] }
-          if (data.team.team.leadAgentId !== String(agent)) {
+          if (data.team.team.id !== id || data.team.team.leadAgentId !== String(agent)) {
             team.value = null
             members.value = []
             return
@@ -74,7 +73,7 @@ export function useChatTeam(
           let tasks: TeamTaskVO[] | null = null
           try {
             tasks = (
-              await teamApi.listTasks(found.team.id, [
+              await teamApi.listTasks(id, [
                 'in_progress',
                 'awaiting_approval',
               ])
@@ -82,9 +81,11 @@ export function useChatTeam(
           } catch {}
           if (!valid()) return
           team.value = data.team.team
+          let duties: Record<string, unknown> = {}
           try {
-            coordinatorMode.value =
-              JSON.parse(team.value.settings || '{}')?.coordinatorMode === true
+            const settings = JSON.parse(team.value.settings || '{}')
+            coordinatorMode.value = settings?.coordinatorMode === true
+            duties = settings?.teamDuties || settings?.reviewDuties || {}
           } catch {
             coordinatorMode.value = false
           }
@@ -92,6 +93,7 @@ export function useChatTeam(
             .filter((m) => m.agentId !== String(agent) && m.role !== 'lead')
             .map((m) => ({
               ...m,
+              description: typeof duties[m.agentId] === 'string' ? String(duties[m.agentId]) : m.description,
               activity:
                 tasks === null
                   ? 'unknown'
@@ -106,9 +108,9 @@ export function useChatTeam(
                     ? 'busy'
                     : 'idle',
             }))
-          if (subscribedId !== found.team.id) {
+          if (subscribedId !== id) {
             stop?.()
-            subscribedId = found.team.id
+            subscribedId = id
             stop = subscribeTeamEvents(subscribedId, () => void load())
           }
         } catch {

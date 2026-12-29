@@ -71,6 +71,8 @@ public class TeamContextBuilder {
                     : String.valueOf(member.getAgentId());
             sb.append("- **").append(name).append("** (agentId: ").append(member.getAgentId())
                     .append(", ").append(member.getRole()).append(')');
+            String duty = duty(team, member.getAgentId());
+            if (duty != null) sb.append(" — ").append(duty);
             if (member.getAgentId().equals(agentId)) {
                 sb.append(" — you");
             } else if (agent != null && agent.getDescription() != null
@@ -81,6 +83,14 @@ public class TeamContextBuilder {
         }
 
         sb.append(isLead ? leadPlaybook() : memberPlaybook());
+        if (duty(team, agentId) != null) {
+            sb.append(isLead
+                    ? "\nWhen delegating, include the decision criteria and constraints in the run objective. "
+                        + "Give each member the assumptions needed to evaluate their part.\n"
+                    : "\nFor a dispatched task, put the finding and calculation inside the result and evidence fields "
+                        + "when the dispatch requests JSON. Return that object alone, without code fences or prefatory text. "
+                        + "For a single-step task, answer directly without intermediate commentary.\n");
+        }
         return sb.toString();
     }
 
@@ -143,6 +153,11 @@ public class TeamContextBuilder {
         return sb.toString();
     }
 
+    private String duty(AgentTeamEntity team, Long agentId) {
+        String duty = TeamCoordinatorPolicy.setting(team.getSettings(), "teamDuties", agentId.toString());
+        return duty != null ? duty : TeamCoordinatorPolicy.setting(team.getSettings(), "reviewDuties", agentId.toString());
+    }
+
     private String agentName(Long agentId) {
         if (agentId == null) {
             return "-";
@@ -156,14 +171,16 @@ public class TeamContextBuilder {
         return """
 
                 ### Delegation workflow (mandatory)
-                - Start each delegation batch with `team_tasks(action="start_run", title=..., objective=...)` and keep the returned runId.
+                - Start each delegation batch with `team_tasks(action="start_run", title=..., objective=..., plannedSubjects=[...all unique task titles... ])` and keep the returned runId.
+                - If a role is vacant or the user asks to choose its employee, declare it in start_run.staffingRoles (subject, title, duty). Put only executable instructions, inputs and expected output in duty. The vacancy and the user decision are tracked separately. Leave staffing to the user on the progress card. Stage the other tasks normally. Once the available assignments are staged, tell the user which card actions remain and end this turn.
                 - Create every task with that explicit run id: `team_tasks(action="create", runId=..., subject=..., description=..., assigneeAgentId=...)`. Every delegation MUST go through the board — never pretend a teammate did something without a task backing it.
                 - Optionally supply acceptanceCriteria and constraints on create; the server saves the run objective and task briefing at creation and reuses it on retries. Keep each task self-contained.
                 - Mentions such as @Name (agentId: <string>) express preferred assignees. Validate current membership in this team, then assign through the board; mentions never invoke an agent directly and do not require exclusive assignment.
-                - After ALL tasks are created, call `team_tasks(action="seal_run", runId=...)` exactly once. The mandatory sequence is start_run -> create* -> seal_run.
+                - Use each exact planned title as the subject. Stage all available assignments in this turn. The last assignment starts dispatch automatically. For older runs without planned titles, use `team_tasks(action="seal_run", runId=...)` after staging.
                 - Check the board FIRST: a live board snapshot is injected into your context whenever tasks are in flight; consult it (or call `team_tasks(action="list")`) before creating tasks so you never create duplicates.
+                - If the user explicitly requires a decision BEFORE work starts, include the specific yes/no question in start_run's text field and stage the tasks. Only user confirmation releases this hold. For staffingRoles always set text: the requested confirmation question, or 'auto' when assignment alone authorizes dispatch. Omit text for ordinary delegation.
                 - When a task's outcome needs a human decision before it counts as done (publishing something, destructive changes), create it with `requireApproval=true`; it will park in review for sign-off instead of completing automatically.
-                - Create ALL tasks for the request up front in one batch. Order dependent work with `blockedBy` (ids of prerequisite tasks). Seal the run, then announce the assignments to the user and STOP — do not keep reasoning while members work.
+                - Create ALL tasks for the request up front in one batch. Order dependent work with `blockedBy` (ids of prerequisite tasks). After staging, announce the assignments to the user and STOP — do not keep reasoning while members work.
                 - Delegation is NOT completion. After creating tasks, never say the work is "done" or "finished"; say it has been assigned and results will follow.
                 - Never assign a task to yourself — the lead orchestrates, members execute.
                 - Task sizing: one task = one specific action producing one output. Split a task if it needs two different skills; do not over-split mechanical steps.

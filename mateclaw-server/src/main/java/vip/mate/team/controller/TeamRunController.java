@@ -15,10 +15,12 @@ import org.springframework.web.bind.annotation.RestController;
 import vip.mate.common.result.R;
 import vip.mate.team.model.TeamRunView;
 import vip.mate.team.service.TeamRunApplicationService;
+import vip.mate.team.service.TeamEventChannel;
 import vip.mate.team.service.TeamRunService;
 import vip.mate.workspace.core.annotation.RequireWorkspaceRole;
 
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 /** Workspace-scoped REST API for team run reads and cancellation. */
@@ -30,6 +32,13 @@ public class TeamRunController {
 
     private final TeamRunService runService;
     private final TeamRunApplicationService applicationService;
+    private final TeamEventChannel eventChannel;
+
+    @GetMapping("/team-runs/roster")
+    @RequireWorkspaceRole("viewer")
+    public R<List<TeamRunView.Entry>> roster(@RequestHeader(value = "X-Workspace-Id", required = false) Long workspaceId) {
+        return R.ok(runService.rosterEntries(workspaceId(workspaceId)));
+    }
 
     @Operation(summary = "Get team run")
     @GetMapping("/team-runs/{runId}")
@@ -82,6 +91,19 @@ public class TeamRunController {
             @RequestHeader(value = "X-Workspace-Id", required = false) Long workspaceId) {
         return guarded(() -> R.ok(runService.pageConversationRuns(
                 conversationId, workspaceId(workspaceId), cursor, limit)));
+    }
+
+    @Operation(summary = "Confirm planned dispatch")
+    @PostMapping("/team-runs/{runId}/confirm-dispatch")
+    @RequireWorkspaceRole("admin")
+    public R<TeamRunView> confirmDispatch(
+            @PathVariable Long runId,
+            @RequestHeader(value = "X-Workspace-Id", required = false) Long workspaceId) {
+        return guarded(() -> {
+            TeamRunView view = applicationService.confirmDispatch(runId, workspaceId(workspaceId));
+            eventChannel.publishRunEvent(view, "team_run_updated", Map.of());
+            return R.ok(view);
+        });
     }
 
     @Operation(summary = "Cancel team run")

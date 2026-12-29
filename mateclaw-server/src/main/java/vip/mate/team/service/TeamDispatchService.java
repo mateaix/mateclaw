@@ -643,6 +643,12 @@ public class TeamDispatchService {
                     .append(truncate(task.getReason().strip(), 500))
                     .append(". Correct that failure in this attempt; do not repeat the same empty or fallback response.\n");
         }
+        if (task.getMetadata() != null && JSONUtil.isTypeJSONObject(task.getMetadata())) {
+            String information = JSONUtil.parseObj(task.getMetadata()).getStr("recoveryInformation");
+            if (information != null && !information.isBlank()) {
+                sb.append("\n[Additional information from the user for this task]\n").append(information).append('\n');
+            }
+        }
         appendLeadAttachmentContext(sb, task);
         appendPrerequisiteResults(sb, task);
         sb.append("""
