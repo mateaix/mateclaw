@@ -8,6 +8,7 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
 import vip.mate.agent.context.ConversationWindowManager;
 import vip.mate.config.ConversationWindowProperties;
 import org.springframework.ai.chat.model.ChatModel;
@@ -187,10 +188,100 @@ class ReasoningNodeOutputTest {
                 "Each continuation must retain the generated body for the terminal answer");
         List<?> appended = (List<?>) output.get(MESSAGES);
         assertEquals(2, appended.size());
-        assertTrue(appended.get(1) instanceof org.springframework.ai.chat.messages.UserMessage);
-        assertTrue(((org.springframework.ai.chat.messages.UserMessage) appended.get(1)).getText()
-                        .contains("继续写"),
+        String prompt = assertInstanceOf(UserMessage.class, appended.get(1)).getText();
+        assertTrue(prompt.contains("1200 字"));
+        assertTrue(prompt.contains("继续写"),
                 "Continuation prompt should ask the model to keep writing instead of ending the run");
+    }
+
+    @Test
+    void longFormWordTarget_continuesWhenOnlyTheCharacterCountExceedsTheTarget() throws Exception {
+        String partial = "The rain fell on the old station. ".repeat(400);
+        when(streamingHelper.streamCallBufferedContent(any(), any(), anyString(), anyString()))
+                .thenReturn(proseChunk(partial));
+        Map<String, Object> state = baseStateMap();
+        state.put(USER_MESSAGE, "Write 10000 words of fantasy fiction.");
+
+        Map<String, Object> output = createNode().apply(new RunState(state));
+
+        assertEquals(true, output.get(CONTINUE_REASONING));
+        assertEquals("", output.get(FINAL_ANSWER));
+        assertEquals(partial, output.get(LONG_FORM_DRAFT));
+        List<?> appended = (List<?>) output.get(MESSAGES);
+        String prompt = assertInstanceOf(UserMessage.class, appended.get(1)).getText();
+        assertTrue(prompt.contains("10000 词"));
+        assertTrue(prompt.contains("2800 词"));
+        assertTrue(prompt.contains("7200 词"));
+    }
+
+    @Test
+    void longFormWordTarget_excludesAPrematureEndingFromTheNextPrompt() throws Exception {
+        String body = "The rain fell.\n";
+        when(streamingHelper.streamCallBufferedContent(any(), any(), anyString(), anyString()))
+                .thenReturn(proseChunk(body + "THE END"));
+        Map<String, Object> state = baseStateMap();
+        state.put(USER_MESSAGE, "Write 3000 words of fiction.");
+
+        Map<String, Object> output = createNode().apply(new RunState(state));
+        assertEquals(body, output.get(LONG_FORM_DRAFT));
+        List<?> appended = (List<?>) output.get(MESSAGES);
+        String prompt = assertInstanceOf(UserMessage.class, appended.get(1)).getText();
+        assertTrue(prompt.contains("2997 词"));
+    }
+
+    @Test
+    void longFormWordTarget_countsAWordSplitAcrossChunksOnceAndStopsAtTheTarget() throws Exception {
+        String draft = "We'll\twait.\n".repeat(1499) + "sta";
+        String next = "tion.  —  ";
+        String last = "Home.";
+        when(streamingHelper.streamCallBufferedContent(any(), any(), anyString(), anyString()))
+                .thenReturn(proseChunk(next), proseChunk(last));
+        Map<String, Object> state = baseStateMap();
+        state.put(USER_MESSAGE, "Write 3,000 words of fiction.");
+        state.put(LONG_FORM_DRAFT, draft);
+        state.put(CURRENT_ITERATION, 1);
+        ReasoningNode node = createNode();
+
+        Map<String, Object> partial = node.apply(new RunState(state));
+        assertEquals(true, partial.get(CONTINUE_REASONING));
+        assertEquals(draft + next, partial.get(LONG_FORM_DRAFT));
+        state.put(LONG_FORM_DRAFT, partial.get(LONG_FORM_DRAFT));
+        state.put(CURRENT_ITERATION, partial.get(CURRENT_ITERATION));
+        Map<String, Object> finished = node.apply(new RunState(state));
+        assertEquals(false, finished.get(CONTINUE_REASONING));
+        assertEquals(draft + next + last, finished.get(FINAL_ANSWER));
+    }
+
+    @Test
+    void longFormWordTarget_respectsTheIterationLimit() throws Exception {
+        String partial = "Still raining.";
+        when(streamingHelper.streamCallBufferedContent(any(), any(), anyString(), anyString()))
+                .thenReturn(proseChunk(partial));
+        Map<String, Object> state = baseStateMap();
+        state.put(USER_MESSAGE, "Write 3000 words of fiction.");
+        state.put(MAX_ITERATIONS, 1);
+
+        Map<String, Object> output = createNode().apply(new RunState(state));
+        assertEquals(false, output.get(CONTINUE_REASONING));
+        assertEquals(partial, output.get(FINAL_ANSWER));
+    }
+
+    @Test
+    void sourceWordCountDoesNotChangeTheUnitOfACharacterTarget() throws Exception {
+        String answer = "雨".repeat(3000);
+        when(streamingHelper.streamCallBufferedContent(any(), any(), anyString(), anyString()))
+                .thenReturn(proseChunk(answer));
+        Map<String, Object> state = baseStateMap();
+        state.put(USER_MESSAGE, "Read the 10,000 words source report; 请写一篇 3000 字摘要。");
+
+        Map<String, Object> output = createNode().apply(new RunState(state));
+        assertEquals(false, output.get(CONTINUE_REASONING));
+        assertEquals(answer, output.get(FINAL_ANSWER));
+    }
+
+    private static NodeStreamingChatHelper.StreamResult proseChunk(String text) {
+        return new NodeStreamingChatHelper.StreamResult(text, "", new AssistantMessage(text),
+                List.of(), false, 100, 900);
     }
 
     @Test
