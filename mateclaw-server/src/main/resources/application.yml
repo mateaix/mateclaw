@@ -420,6 +420,11 @@ mateclaw:
     # may request a different positive timeout up to 86400 seconds; keeping a
     # default bound prevents abandoned background children from running forever.
     async-timeout-seconds: 3600
+  agent-graph:
+    enabled: true
+    chat-enabled: true
+    open-api:
+      enabled: false
 
 # MateClaw Agent 配置
 mate:

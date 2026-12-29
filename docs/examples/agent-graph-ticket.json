@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "Ticket",
+  "nodes": [
+    { "id": "begin", "type": "START", "x": 160, "y": 40 },
+    { "id": "format", "type": "TEMPLATE", "value": "[Ticket] {{input}}", "x": 160, "y": 215 },
+    { "id": "finish", "type": "END", "x": 160, "y": 390 }
+  ],
+  "edges": [
+    { "source": "begin", "target": "format" },
+    { "source": "format", "target": "finish" }
+  ],
+  "variables": []
+}

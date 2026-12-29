@@ -220,9 +220,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { warmRouteChunks } from '@/router'
+import { graphRole } from '@/router/agentGraph'
+import { loadAgentGraphFeatures } from '@/api/agentGraph'
 import { useIsMobile, useMediaQuery } from '@/composables/useBreakpoint'
 import { useI18n } from 'vue-i18n'
 import { useThemeStore } from '@/stores/useThemeStore'
@@ -444,6 +446,30 @@ function filterNav(items: NavItem[]): NavItem[] {
   })
 }
 
+const graphVisible = ref(false)
+const graphChatEnabled = ref<boolean>()
+const graphApiEnabled = ref(false)
+provide('graphApiEnabled', graphApiEnabled)
+provide('graphChatEnabled', graphChatEnabled)
+watch([() => workspaceStore.currentWorkspaceId, () => graphRole(workspaceStore), () => workspaceStore.accessLoaded], async ([, role], _, onCleanup) => {
+  graphVisible.value = false
+  graphChatEnabled.value = undefined
+  graphApiEnabled.value = false
+  if (!workspaceStore.accessLoaded) return
+  let current = true
+  onCleanup(() => { current = false })
+  const features = role && await loadAgentGraphFeatures()
+  const allowed = features?.enabled
+  if (!current) return
+  graphChatEnabled.value = !!allowed && !!features?.chatEnabled
+  graphApiEnabled.value = !!allowed && !!features?.openApiEnabled && role === 'admin'
+  graphVisible.value = !!allowed
+  const section = route.meta.graphSection
+  if (section && (!allowed || (section !== 'library' && role !== 'admin') || (section === 'api' && !graphApiEnabled.value))) {
+    await router.replace({ name: 'Forbidden' })
+  }
+}, { immediate: true })
+
 const navGroups = computed(() => [
   {
     key: 'core',
@@ -485,6 +511,11 @@ const navGroups = computed(() => [
         icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a4 4 0 0 1 4 4v2a4 4 0 0 1-8 0V6a4 4 0 0 1 4-4z"/><path d="M16 14H8a4 4 0 0 0-4 4v2h16v-2a4 4 0 0 0-4-4z"/><line x1="12" y1="11" x2="12" y2="14"/></svg>`,
         requiredCapability: 'view:memory',
       },
+      ...(graphVisible.value ? [{
+        path: '/workflows',
+        label: t('agentGraph.title'),
+        icon: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="9" y="3" width="6" height="5" rx="1"/><path d="M12 8v4M5 16v-4h14v4"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/></svg>',
+      }] : []),
       {
         path: '/enterprise',
         label: t('nav.enterprise'),
@@ -565,6 +596,7 @@ function toggleSidebar() {
 }
 
 function isNavItemActive(item: { path: string; label: string }) {
+  if (item.path === '/workflows') return !!route.meta.graphSection
   if (item.path.startsWith('/settings')) {
     return route.path.startsWith('/settings')
   }
