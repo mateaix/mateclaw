@@ -6,12 +6,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 
+import java.lang.reflect.Field;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.lang.reflect.Field;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Tests for the tool-result executor pipeline and its associated config.
@@ -41,13 +48,8 @@ class LaneDExecutorAndConfigTest {
             field.setAccessible(true);
             ExecutorService executor = (ExecutorService) field.get(null);
 
-            assertNotNull(executor, "TOOL_EXECUTOR should not be null");
-
-            // Virtual thread executor class name contains "ThreadPerTaskExecutor"
-            // when created via Executors.newThreadPerTaskExecutor(factory).
-            String className = executor.getClass().getName();
-            assertTrue(className.contains("ThreadPerTaskExecutor"),
-                    "Expected ThreadPerTaskExecutor (named virtual threads), but got: " + className);
+            assertTrue(executor.submit(() -> Thread.currentThread().isVirtual()).get(5, TimeUnit.SECONDS),
+                    "Tool tasks must run on virtual threads");
         }
 
         @Test
@@ -167,11 +169,11 @@ class LaneDExecutorAndConfigTest {
 
             // The file on disk should be the FULL raw body — not the 8000-char truncate.
             // Path is encoded inside the preview as "path=/abs/path".
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("path=(\\S+)").matcher(out);
+            Matcher m = Pattern.compile("path=(\\S+)").matcher(out);
             assertTrue(m.find(), "preview must include path=...");
             Path spillFile = Path.of(m.group(1));
-            assertTrue(java.nio.file.Files.exists(spillFile), "spill file should have been created");
-            String fileContent = java.nio.file.Files.readString(spillFile);
+            assertTrue(Files.exists(spillFile), "spill file should have been created");
+            String fileContent = Files.readString(spillFile);
             assertEquals(rawLen, fileContent.length(),
                     "spill file must contain the full raw body, not a pre-truncated copy");
         }

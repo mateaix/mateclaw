@@ -32,6 +32,7 @@ import vip.mate.tool.guard.model.GuardEvaluation;
 import vip.mate.tool.guard.service.ToolGuardService;
 import vip.mate.workspace.conversation.ConversationService;
 
+import java.io.IOException;
 import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -42,8 +43,15 @@ import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anySet;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class NativeAttachmentRecoveryIntegrationTest {
     private static final String CONVERSATION = "native-attachment-recovery";
@@ -78,7 +86,7 @@ class NativeAttachmentRecoveryIntegrationTest {
                         extractions.add(file);
                         return parser.extractTrustedDocument(workspace.resolve(file).toString(),
                                 "{\"method\":\"tika\"}");
-                    } catch (java.io.IOException failure) {
+                    } catch (IOException failure) {
                         throw new IllegalArgumentException(failure);
                     }
                 }
@@ -186,6 +194,8 @@ class NativeAttachmentRecoveryIntegrationTest {
             }
         }
         ReflectionTestUtils.setField(builder, "streamTracker", tracker);
+        // An unstubbed tracing mock would swallow the scripted model invocation.
+        ReflectionTestUtils.setField(builder, "tracing", null);
         ReflectionTestUtils.setField(builder, "providerHealthTracker",
                 new ProviderHealthTracker(new ProviderHealthProperties()));
         ReflectionTestUtils.setField(builder, "graphObservationProperties", new GraphObservationProperties());

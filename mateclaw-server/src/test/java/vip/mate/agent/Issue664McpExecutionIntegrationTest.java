@@ -4,39 +4,94 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.model.ToolContext;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
+import reactor.core.publisher.Flux;
 import vip.mate.agent.binding.model.AgentToolBinding;
-import vip.mate.agent.binding.repository.*;
+import vip.mate.agent.binding.repository.AgentProviderPreferenceMapper;
+import vip.mate.agent.binding.repository.AgentSkillBindingMapper;
+import vip.mate.agent.binding.repository.AgentToolBindingMapper;
+import vip.mate.agent.binding.repository.AgentWikiKbBindingMapper;
 import vip.mate.agent.binding.service.AgentBindingService;
 import vip.mate.agent.context.PrefixBudgetPlan;
+import vip.mate.agent.context.PrefixBudgetPlanner;
+import vip.mate.agent.graph.StateGraphReActAgent;
 import vip.mate.agent.graph.executor.ToolExecutionExecutor;
+import vip.mate.agent.graph.executor.ToolResultProperties;
+import vip.mate.agent.graph.executor.ToolResultStorage;
+import vip.mate.agent.graph.plan.StateGraphPlanExecuteAgent;
+import vip.mate.agent.graph.state.MateClawStateKeys;
 import vip.mate.agent.model.AgentEntity;
 import vip.mate.agent.repository.AgentMapper;
+import vip.mate.channel.web.ChatStreamTracker;
+import vip.mate.config.GraphObservationProperties;
+import vip.mate.config.ToolTimeoutProperties;
+import vip.mate.i18n.I18nService;
 import vip.mate.llm.failover.ProviderHealthProperties;
 import vip.mate.llm.failover.ProviderHealthTracker;
-import vip.mate.llm.model.*;
+import vip.mate.llm.model.ModelConfigEntity;
+import vip.mate.llm.model.ModelProviderEntity;
+import vip.mate.llm.service.ModelConfigService;
+import vip.mate.llm.service.ModelProviderService;
+import vip.mate.skill.acp.AcpSkillBridge;
+import vip.mate.skill.repository.SkillMapper;
+import vip.mate.skill.runtime.SkillRuntimeService;
 import vip.mate.tool.ToolRegistry;
 import vip.mate.tool.builtin.ProgressiveToolBridgeTool;
-import vip.mate.tool.disclosure.*;
+import vip.mate.tool.builtin.ReadFileTool;
+import vip.mate.tool.disclosure.DefaultToolDisclosureService;
+import vip.mate.tool.disclosure.ToolUsageRecencyTracker;
 import vip.mate.tool.guard.ToolGuardResult;
+import vip.mate.tool.guard.model.GuardEvaluation;
 import vip.mate.tool.guard.service.ToolGuardConfigService;
+import vip.mate.tool.guard.service.ToolGuardService;
 import vip.mate.tool.mcp.model.McpServerEntity;
-import vip.mate.tool.mcp.runtime.*;
+import vip.mate.tool.mcp.runtime.McpClientManager;
+import vip.mate.tool.mcp.runtime.McpIdentityForwardProperties;
+import vip.mate.tool.mcp.runtime.McpIdentityForwardService;
+import vip.mate.tool.mcp.runtime.McpToolNameResolver;
+import vip.mate.tool.mcp.runtime.McpWorkspaceAccess;
 import vip.mate.tool.mcp.service.McpServerService;
+import vip.mate.tool.service.AvailableToolService;
 import vip.mate.tool.service.ToolService;
+import vip.mate.wiki.repository.WikiKnowledgeBaseMapper;
 
 import java.lang.reflect.Modifier;
 import java.net.InetSocketAddress;
-import java.util.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anySet;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** Real HTTP MCP transport and production build filtering; model decisions are scripted tool calls. */
 class Issue664McpExecutionIntegrationTest {
@@ -93,12 +148,12 @@ class Issue664McpExecutionIntegrationTest {
                 assertEquals(2, a.calls.size());
                 // Oversized remote text is preserved on disk, then retrieved by the actual read_file callback.
                 a.resultText = "fixture line\n".repeat(1000) + "TAIL_EVIDENCE_664\n";
-                var dir = java.nio.file.Files.createTempDirectory("issue664-spill-");
+                var dir = Files.createTempDirectory("issue664-spill-");
                 try {
-                    var props = new vip.mate.agent.graph.executor.ToolResultProperties();
+                    var props = new ToolResultProperties();
                     props.setStorageBaseDir(dir.toString());
-                    var storage = new vip.mate.agent.graph.executor.ToolResultStorage(props);
-                    var reader = new vip.mate.tool.builtin.ReadFileTool(mock(vip.mate.i18n.I18nService.class));
+                    var storage = new ToolResultStorage(props);
+                    var reader = new ReadFileTool(mock(I18nService.class));
                     var withReader = new ArrayList<>(scoped.callbacks());
                     withReader.addAll(List.of(ToolCallbacks.from(reader)));
                     var readScope = AgentToolSet.fromCallbacks(List.of(), withReader)
@@ -109,17 +164,17 @@ class Issue664McpExecutionIntegrationTest {
                     var spilled = executor.execute(List.of(new AssistantMessage.ToolCall("large", "function", "tool_call",
                             "{\"toolName\":\"" + A + "\",\"arguments\":{\"query\":\"large\"}}")),
                             "issue664-large", "664", false, "user", null).responses().getFirst().responseData();
-                    assertTrue(spilled.startsWith(vip.mate.agent.graph.executor.ToolResultStorage.SPILL_MARKER_PREFIX));
-                    java.nio.file.Path file;
-                    try (var files = java.nio.file.Files.walk(dir)) { file = files.filter(java.nio.file.Files::isRegularFile).findFirst().orElseThrow(); }
-                    assertEquals(a.resultText, java.nio.file.Files.readString(file));
+                    assertTrue(spilled.startsWith(ToolResultStorage.SPILL_MARKER_PREFIX));
+                    Path file;
+                    try (var files = Files.walk(dir)) { file = files.filter(Files::isRegularFile).findFirst().orElseThrow(); }
+                    assertEquals(a.resultText, Files.readString(file));
                     var readArgs = JSON.writeValueAsString(Map.of("filePath", file.toString(), "startLine", 1001));
                     var retrieved = executor.execute(List.of(new AssistantMessage.ToolCall("read", "function", "read_file", readArgs)),
                             "issue664-large", "664", false, "user", null).responses().getFirst().responseData();
                     assertTrue(retrieved.contains("TAIL_EVIDENCE_664"), retrieved);
                 } finally {
-                    try (var files = java.nio.file.Files.walk(dir)) {
-                        for (var file : files.sorted(Comparator.reverseOrder()).toList()) java.nio.file.Files.deleteIfExists(file);
+                    try (var files = Files.walk(dir)) {
+                        for (var file : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(file);
                     }
                 }
                 manager.remove(66401L);
@@ -133,7 +188,7 @@ class Issue664McpExecutionIntegrationTest {
     }
 
     @Test void scriptedModelRequestRunsSelectedMcpThroughProductionGraph() throws Exception {
-        var tracker = new vip.mate.channel.web.ChatStreamTracker(JSON);
+        var tracker = new ChatStreamTracker(JSON);
         try (var server = new FakeMcp()) {
             var manager = manager();
             try {
@@ -148,44 +203,46 @@ class Issue664McpExecutionIntegrationTest {
                         ReflectionTestUtils.setField(builder, field.getName(), mock(field.getType()));
                 }
                 ReflectionTestUtils.setField(builder, "streamTracker", tracker);
+                // An unstubbed tracing mock would swallow the scripted model invocation.
+                ReflectionTestUtils.setField(builder, "tracing", null);
                 ReflectionTestUtils.setField(builder, "providerHealthTracker",
                         new ProviderHealthTracker(new ProviderHealthProperties()));
-                ReflectionTestUtils.setField(builder, "graphObservationProperties", new vip.mate.config.GraphObservationProperties());
-                ReflectionTestUtils.setField(builder, "toolTimeoutProperties", new vip.mate.config.ToolTimeoutProperties());
+                ReflectionTestUtils.setField(builder, "graphObservationProperties", new GraphObservationProperties());
+                ReflectionTestUtils.setField(builder, "toolTimeoutProperties", new ToolTimeoutProperties());
                 ReflectionTestUtils.setField(builder, "conversationWindowManager", null);
                 ReflectionTestUtils.setField(builder, "progressLedgerService", null);
                 ReflectionTestUtils.setField(builder, "executionCheckpoint", null);
                 ReflectionTestUtils.setField(builder, "executionEvidenceRecorder", null);
                 ReflectionTestUtils.setField(builder, "toolResultStorage", null);
                 ReflectionTestUtils.setField(builder, "generatedFileCache", null);
-                var guard = (vip.mate.tool.guard.service.ToolGuardService) ReflectionTestUtils.getField(builder, "toolGuardService");
-                when(guard.evaluate(any(), eq(true))).thenReturn(vip.mate.tool.guard.model.GuardEvaluation.allow(A));
+                var guard = (ToolGuardService) ReflectionTestUtils.getField(builder, "toolGuardService");
+                when(guard.evaluate(any(), eq(true))).thenReturn(GuardEvaluation.allow(A));
                 var disclosure = disclosure(server.entity(66401L));
                 ReflectionTestUtils.setField(builder, "toolDisclosureService", disclosure);
                 var advertised = disclosure.split(scoped, Set.of(), Set.of()).activeCallbacks();
-                var prompts = new CopyOnWriteArrayList<org.springframework.ai.chat.prompt.Prompt>();
-                var model = mock(org.springframework.ai.chat.model.ChatModel.class);
+                var prompts = new CopyOnWriteArrayList<Prompt>();
+                var model = mock(ChatModel.class);
                 var emitted = new AssistantMessage.ToolCall("remote", "function", "tool_call",
                         "{\"toolName\":\"" + A + "\",\"arguments\":{\"query\":\"model-query\"}}");
-                when(model.stream(any(org.springframework.ai.chat.prompt.Prompt.class))).thenAnswer(inv -> {
+                when(model.stream(any(Prompt.class))).thenAnswer(inv -> {
                     prompts.add(inv.getArgument(0));
                     AssistantMessage answer = prompts.size() == 1
                             ? AssistantMessage.builder().content("").toolCalls(List.of(emitted)).build()
                             : new AssistantMessage(prompts.size() == 2 ? "selected MCP result" :
                                     "{\"decision\":\"ACCEPT\",\"taskComplete\":true,\"remainingWork\":false,\"failedCallCount\":0,\"recoveryClaims\":[],\"reason\":\"Selected MCP output matches answer\"}");
-                    return reactor.core.publisher.Flux.just(new org.springframework.ai.chat.model.ChatResponse(
-                            List.of(new org.springframework.ai.chat.model.Generation(answer))));
+                    return Flux.just(new ChatResponse(
+                            List.of(new Generation(answer))));
                 });
                 var graph = builder.buildReActGraph(scoped, model, 5, null);
-                var states = graph.stream(Map.of(vip.mate.agent.graph.state.MateClawStateKeys.CONVERSATION_ID, "issue664-model",
-                        vip.mate.agent.graph.state.MateClawStateKeys.SYSTEM_PROMPT, "Use the selected catalog tool " + A,
-                        vip.mate.agent.graph.state.MateClawStateKeys.USER_MESSAGE, "Search fixture",
-                        vip.mate.agent.graph.state.MateClawStateKeys.MESSAGES, List.of(new org.springframework.ai.chat.messages.UserMessage("Search fixture"))))
-                        .collectList().block(java.time.Duration.ofSeconds(15));
+                var states = graph.stream(Map.of(MateClawStateKeys.CONVERSATION_ID, "issue664-model",
+                        MateClawStateKeys.SYSTEM_PROMPT, "Use the selected catalog tool " + A,
+                        MateClawStateKeys.USER_MESSAGE, "Search fixture",
+                        MateClawStateKeys.MESSAGES, List.of(new UserMessage("Search fixture"))))
+                        .collectList().block(Duration.ofSeconds(15));
                 assertNotNull(states); assertFalse(states.isEmpty());
-                assertEquals("selected MCP result", states.getLast().state().value(vip.mate.agent.graph.state.MateClawStateKeys.FINAL_ANSWER, ""));
+                assertEquals("selected MCP result", states.getLast().state().value(MateClawStateKeys.FINAL_ANSWER, ""));
                 assertFalse(prompts.isEmpty());
-                var options = (org.springframework.ai.model.tool.ToolCallingChatOptions) prompts.getFirst().getOptions();
+                var options = (ToolCallingChatOptions) prompts.getFirst().getOptions();
                 assertEquals(names(advertised), names(options.getToolCallbacks()));
                 assertFalse(names(options.getToolCallbacks()).contains(A));
                 assertEquals(1, server.calls.size());
@@ -207,24 +264,24 @@ class Issue664McpExecutionIntegrationTest {
             var enabled = AgentToolSet.fromCallbacks(List.of(),
                     List.of(callback(A), callback(B), callback("web_search"), callback("browser_use")));
             when(registry.getEnabledToolSet()).thenReturn(enabled);
-            var scope = (vip.mate.tool.mcp.runtime.McpWorkspaceAccess) ReflectionTestUtils.getField(builder, "mcpWorkspaceAccess");
+            var scope = (McpWorkspaceAccess) ReflectionTestUtils.getField(builder, "mcpWorkspaceAccess");
             when(scope.scope(any(), any())).thenAnswer(inv -> inv.getArgument(0));
             var guardConfig = (ToolGuardConfigService) ReflectionTestUtils.getField(builder, "toolGuardConfigService");
             when(guardConfig.getDeniedTools()).thenReturn(denySelected ? Set.of(A) : Set.of());
             ReflectionTestUtils.setField(builder, "agentBindingService", bindings());
             var provider = new ModelProviderEntity(); provider.setProviderId("fixture"); provider.setChatModel("openai-compatible");
             var model = new ModelConfigEntity(); model.setProvider("fixture"); model.setModelName("fixture");
-            var models = (vip.mate.llm.service.ModelConfigService) ReflectionTestUtils.getField(builder, "modelConfigService");
+            var models = (ModelConfigService) ReflectionTestUtils.getField(builder, "modelConfigService");
             when(models.resolveModel(any())).thenReturn(model);
-            var providers = (vip.mate.llm.service.ModelProviderService) ReflectionTestUtils.getField(builder, "modelProviderService");
+            var providers = (ModelProviderService) ReflectionTestUtils.getField(builder, "modelProviderService");
             when(providers.getProviderConfig("fixture")).thenReturn(provider);
             when(providers.isProviderConfigured("fixture")).thenReturn(true);
-            var planner = (vip.mate.agent.context.PrefixBudgetPlanner) ReflectionTestUtils.getField(builder, "prefixBudgetPlanner");
+            var planner = (PrefixBudgetPlanner) ReflectionTestUtils.getField(builder, "prefixBudgetPlanner");
             when(planner.plan(any(), anyInt(), anyInt())).thenReturn(PrefixBudgetPlan.unlimited(16000));
-            var captured = new java.util.concurrent.atomic.AtomicReference<AgentToolSet>();
-            if (type.equals("react")) doAnswer(inv -> { captured.set(inv.getArgument(0)); return mock(vip.mate.agent.graph.StateGraphReActAgent.class); })
+            var captured = new AtomicReference<AgentToolSet>();
+            if (type.equals("react")) doAnswer(inv -> { captured.set(inv.getArgument(0)); return mock(StateGraphReActAgent.class); })
                     .when(builder).buildReActAgent(any(), any(), anyInt(), any(), any(), any(), anySet());
-            else doAnswer(inv -> { captured.set(inv.getArgument(0)); return mock(vip.mate.agent.graph.plan.StateGraphPlanExecuteAgent.class); })
+            else doAnswer(inv -> { captured.set(inv.getArgument(0)); return mock(StateGraphPlanExecuteAgent.class); })
                     .when(builder).buildPlanExecuteAgent(any(), any(), anyInt(), any(), any(), anySet());
             var entity = new AgentEntity(); entity.setId(664L); entity.setName("fixture"); entity.setAgentType(type);
             var agent = builder.build(entity);
@@ -237,11 +294,11 @@ class Issue664McpExecutionIntegrationTest {
     }
 
     static Set<String> names(List<ToolCallback> callbacks) {
-        return callbacks.stream().map(cb -> cb.getToolDefinition().name()).collect(java.util.stream.Collectors.toSet());
+        return callbacks.stream().map(cb -> cb.getToolDefinition().name()).collect(Collectors.toSet());
     }
     static ToolCallback callback(String name) {
         var cb = mock(ToolCallback.class);
-        when(cb.getToolDefinition()).thenReturn(org.springframework.ai.tool.definition.ToolDefinition.builder()
+        when(cb.getToolDefinition()).thenReturn(ToolDefinition.builder()
                 .name(name).description(name).inputSchema("{\"type\":\"object\"}").build());
         return cb;
     }
@@ -258,9 +315,9 @@ class Issue664McpExecutionIntegrationTest {
         when(tools.selectList(any())).thenReturn(List.of(row));
         return new AgentBindingService(mock(AgentSkillBindingMapper.class), tools,
                 mock(AgentProviderPreferenceMapper.class), mock(AgentWikiKbBindingMapper.class),
-                mock(vip.mate.wiki.repository.WikiKnowledgeBaseMapper.class), mock(vip.mate.skill.runtime.SkillRuntimeService.class),
-                mock(vip.mate.tool.service.AvailableToolService.class), agents,
-                mock(vip.mate.skill.repository.SkillMapper.class), mock(vip.mate.skill.acp.AcpSkillBridge.class));
+                mock(WikiKnowledgeBaseMapper.class), mock(SkillRuntimeService.class),
+                mock(AvailableToolService.class), agents,
+                mock(SkillMapper.class), mock(AcpSkillBridge.class));
     }
     static DefaultToolDisclosureService disclosure(McpServerEntity server) {
         var tools = mock(ToolService.class);

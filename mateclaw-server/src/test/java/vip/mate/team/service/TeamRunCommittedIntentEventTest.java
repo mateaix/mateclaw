@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.AbstractPlatformTransactionManager;
 import org.springframework.transaction.support.DefaultTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
+import vip.mate.llm.failover.ProviderHealthTracker;
 import vip.mate.team.model.AgentTeamEntity;
 import vip.mate.team.model.TeamRunEntity;
 import vip.mate.team.model.TeamRunStatus;
@@ -230,6 +231,11 @@ class TeamRunCommittedIntentEventTest {
     @Configuration(proxyBeanMethods = false)
     @EnableTransactionManagement
     static class TestConfig {
+
+        @Bean
+        ProviderHealthTracker providerHealthTracker() {
+            return mock(ProviderHealthTracker.class);
+        }
 
         @Bean
         PlatformTransactionManager transactionManager() {
