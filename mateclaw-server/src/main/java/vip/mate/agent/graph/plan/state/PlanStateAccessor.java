@@ -2,6 +2,8 @@ package vip.mate.agent.graph.plan.state;
 
 import vip.mate.agent.runtime.state.RunState;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.content.Media;
 import vip.mate.agent.GraphEventPublisher;
 import vip.mate.agent.graph.NodeStreamingChatHelper;
 import vip.mate.agent.graph.state.MateClawStateKeys;
@@ -132,6 +134,22 @@ public final class PlanStateAccessor {
     @SuppressWarnings("unchecked")
     public List<Message> messages() {
         return state.<List<Message>>value(MateClawStateKeys.MESSAGES).orElse(List.of());
+    }
+
+    /**
+     * Media attached to the newest user message that carries any (e.g. an image a vision-capable
+     * model reads natively), which is the current turn; the planning and step prompts are rebuilt
+     * from plain text and must forward it explicitly. Empty for text-only turns.
+     */
+    public List<Media> currentTurnMedia() {
+        List<Message> messages = messages();
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            Message m = messages.get(i);
+            if (m instanceof UserMessage user && user.getMedia() != null && !user.getMedia().isEmpty()) {
+                return user.getMedia();
+            }
+        }
+        return List.of();
     }
 
     // ===== 工作上下文 =====

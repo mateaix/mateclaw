@@ -81,7 +81,8 @@ class PlanSummaryFinalizationTest {
   when(helper.streamCallBufferedContent(any(),any(),any(),anyString())).thenReturn(new NodeStreamingChatHelper.StreamResult("","",null,List.of(),false,10,5));
   when(helper.streamCallSilent(any(),any(),any(),anyString())).thenReturn(new NodeStreamingChatHelper.StreamResult(
     "{\"decision\":\"ACCEPT\",\"taskComplete\":true,\"remainingWork\":false,\"failedCallCount\":0,\"recoveryClaims\":[],\"reason\":\"Step result supports fallback\"}","",null,List.of(),false,7,3));
-  var out=node.apply(new RunState(Map.of(PlanStateKeys.PLAN_ID,42L,PlanStateKeys.GOAL,"all stages",PlanStateKeys.COMPLETED_RESULTS,List.of("Exact step result 42"))));
+  var out=node.apply(new RunState(Map.of(PlanStateKeys.PLAN_ID,42L,PlanStateKeys.GOAL,"all stages",PlanStateKeys.COMPLETED_RESULTS,List.of("Exact step result 42"),
+    MateClawStateKeys.PENDING_EVENTS,List.of(GraphEventPublisher.toolComplete("f","calc","42",true)))));
   assertTrue(String.valueOf(out.get(PlanStateKeys.FINAL_SUMMARY)).contains("Exact step result 42"));
   assertEquals(false,out.get(MateClawStateKeys.CONTENT_STREAMED));verify(helper).streamCallSilent(any(),any(),any(),anyString());
   verify(service).completePlan(eq(42L),anyString());
@@ -124,7 +125,8 @@ class PlanSummaryFinalizationTest {
     assertEquals(1024,((org.springframework.ai.chat.prompt.Prompt)call.getArgument(1)).getOptions().getMaxTokens());
     return new NodeStreamingChatHelper.StreamResult("{\"decision\":\"ACCEPT\",\"taskComplete\":true,\"remainingWork\":false,\"failedCallCount\":0,\"recoveryClaims\":[],\"reason\":\"checked\"}","",null,List.of(),false,7,3);
   });
-  var out=node.apply(new RunState(Map.of(PlanStateKeys.PLAN_ID,42L,PlanStateKeys.GOAL,"all stages",PlanStateKeys.COMPLETED_RESULTS,List.of("42"))));
+  var out=node.apply(new RunState(Map.of(PlanStateKeys.PLAN_ID,42L,PlanStateKeys.GOAL,"all stages",PlanStateKeys.COMPLETED_RESULTS,List.of("42"),
+    MateClawStateKeys.PENDING_EVENTS,List.of(GraphEventPublisher.toolComplete("f","calc","42",true)))));
   assertEquals("result 42",out.get(PlanStateKeys.FINAL_SUMMARY));
  }
  @Test void blankSummaryCannotPublishUnverifiedRecoveryFromStepResultFallback() throws Exception {
@@ -173,7 +175,8 @@ class PlanSummaryFinalizationTest {
   });
   when(helper.streamCallSilent(any(),any(),any(),anyString())).thenReturn(new NodeStreamingChatHelper.StreamResult(
     "{\"decision\":\"ACCEPT\",\"taskComplete\":true,\"remainingWork\":false,\"failedCallCount\":0,\"recoveryClaims\":[],\"reason\":\"checked\"}","",null,List.of(),false,7,3));
-  var out=node.apply(new RunState(Map.of(PlanStateKeys.PLAN_ID,42L,PlanStateKeys.GOAL,"daily stats",PlanStateKeys.COMPLETED_RESULTS,List.of("42"))));
+  var out=node.apply(new RunState(Map.of(PlanStateKeys.PLAN_ID,42L,PlanStateKeys.GOAL,"daily stats",PlanStateKeys.COMPLETED_RESULTS,List.of("42"),
+    MateClawStateKeys.PENDING_EVENTS,List.of(GraphEventPublisher.toolComplete("f","calc","42",true)))));
   assertEquals("today total 42",out.get(PlanStateKeys.FINAL_SUMMARY));
   assertEquals(List.of(4096,8192),budgets);assertEquals("off",thinking.get(1));
   assertEquals(3,out.get(MateClawStateKeys.LLM_CALL_COUNT));verify(service).completePlan(42L,"today total 42");
@@ -200,7 +203,8 @@ class PlanSummaryFinalizationTest {
     assertTrue(data.contains("CURRENT OBJECTIVE:\n"+objective+"\nCANDIDATE:"));assertFalse(data.contains("UNRELATED_OLD_TASK"));
     return new NodeStreamingChatHelper.StreamResult("{\"decision\":\"ACCEPT\",\"taskComplete\":true,\"remainingWork\":false,\"failedCallCount\":0,\"recoveryClaims\":[],\"reason\":\"checked\"}","",null,List.of(),false,7,3);
   });
-  var out=node.apply(new RunState(Map.of(PlanStateKeys.PLAN_ID,42L,PlanStateKeys.GOAL,"<memory-context>\n"+old+"\n</memory-context>\n\n"+objective,PlanStateKeys.COMPLETED_RESULTS,List.of("42"))));
+  var out=node.apply(new RunState(Map.of(PlanStateKeys.PLAN_ID,42L,PlanStateKeys.GOAL,"<memory-context>\n"+old+"\n</memory-context>\n\n"+objective,PlanStateKeys.COMPLETED_RESULTS,List.of("42"),
+    MateClawStateKeys.PENDING_EVENTS,List.of(GraphEventPublisher.toolComplete("f","calc","42",true)))));
   assertEquals("Exact result 42",out.get(PlanStateKeys.FINAL_SUMMARY));
  }
  @Test void verifierFailureCompletesPlanWithUnverifiedNotice() throws Exception {
@@ -209,10 +213,25 @@ class PlanSummaryFinalizationTest {
   when(helper.streamCallBufferedContent(any(),any(),any(),anyString())).thenReturn(new NodeStreamingChatHelper.StreamResult("today total 42","",new AssistantMessage("today total 42"),List.of(),false,10,5));
   when(helper.streamCallSilent(any(),any(),any(),anyString())).thenReturn(new NodeStreamingChatHelper.StreamResult("","",null,List.of(),false,0,0,false,
     "LLM 调用失败: reset",NodeStreamingChatHelper.ErrorType.SERVER_ERROR));
-  var out=node.apply(new RunState(Map.of(PlanStateKeys.PLAN_ID,42L,PlanStateKeys.GOAL,"daily stats",PlanStateKeys.COMPLETED_RESULTS,List.of("42"))));
+  var out=node.apply(new RunState(Map.of(PlanStateKeys.PLAN_ID,42L,PlanStateKeys.GOAL,"daily stats",PlanStateKeys.COMPLETED_RESULTS,List.of("42"),
+    MateClawStateKeys.PENDING_EVENTS,List.of(GraphEventPublisher.toolComplete("f","calc","42",true)))));
   String summary=String.valueOf(out.get(PlanStateKeys.FINAL_SUMMARY));
   assertTrue(summary.startsWith("today total 42"));assertTrue(summary.contains("诊断码：CHECKER_ERROR"));
   assertNull(out.get(MateClawStateKeys.FINISH_REASON));
   verify(service).completePlan(42L,summary);verify(service,never()).markPlanFailed(anyLong(),anyString());
+ }
+ @Test void summaryWithoutAnyToolReceiptsSkipsConsistencyReviewAndPublishes() throws Exception {
+  // A run without any tool receipt (e.g. a vision-capable step answered directly from an
+  // attached image) has no execution facts to review: the reviewer would only return CONTINUE
+  // and replace the turn with a "task incomplete" notice. Publish unreviewed, as ReAct does.
+  var helper=mock(NodeStreamingChatHelper.class);var service=mock(PlanningService.class);
+  var node=new PlanSummaryNode(mock(ChatModel.class),service,helper);node.setFinalizationCoordinator(new TaskFinalizationCoordinator(helper,null));
+  String answer="The image shows a four-piece band under the title Boundless Oceans, Vast Skies.";
+  when(helper.streamCallBufferedContent(any(),any(),any(),anyString())).thenReturn(new NodeStreamingChatHelper.StreamResult(answer,"",new AssistantMessage(answer),List.of(),false,10,5));
+  var out=node.apply(new RunState(Map.of(PlanStateKeys.PLAN_ID,42L,PlanStateKeys.GOAL,"describe the attached image",PlanStateKeys.COMPLETED_RESULTS,List.of("**Image result** four-piece band"))));
+  assertEquals(answer,out.get(PlanStateKeys.FINAL_SUMMARY));
+  assertNull(out.get(MateClawStateKeys.FINISH_REASON));
+  verify(helper,never()).streamCallSilent(any(),any(),any(),anyString());
+  verify(service).completePlan(42L,answer);verify(service,never()).markPlanFailed(anyLong(),anyString());
  }
 }

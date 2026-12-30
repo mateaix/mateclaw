@@ -12,6 +12,7 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.content.Media;
 import org.springframework.util.StringUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -974,7 +975,14 @@ public class StepExecutionNode implements NodeAction {
         context.append("当前需要执行的步骤（第 ").append(currentIndex + 1).append(" 步）：").append(step);
         context.append("\n\n请执行当前步骤并给出结果。");
 
-        messages.add(new UserMessage(context.toString()));
+        // Forward the current turn's media with the step instruction. The instruction is rebuilt
+        // from plain text, so a vision-capable model could not see an attached image inside a
+        // step and fell back to reading the file or calling OCR tools.
+        List<Media> currentTurnMedia = accessor.currentTurnMedia();
+        String stepInstruction = context.toString();
+        messages.add(currentTurnMedia.isEmpty()
+                ? new UserMessage(stepInstruction)
+                : UserMessage.builder().text(stepInstruction).media(currentTurnMedia).build());
         return messages;
     }
 

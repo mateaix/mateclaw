@@ -243,6 +243,17 @@ public class PlanSummaryNode implements NodeAction {
                     // fallback format, but review it through the same publication boundary before completion.
                     summary=buildFallbackSummary(accessor.goal(),accessor.completedResults(),SUMMARY_EMPTY_NOTE);
                 }
+                // Same gate as ReAct (ReasoningNode: eligible(actionCompletionRequired, ledger)).
+                // Without any substantive tool receipt there are no execution facts to review
+                // against, e.g. a vision-capable step that answered directly from an attached
+                // image; the reviewer then only returns CONTINUE and the turn is replaced by a
+                // "task incomplete" notice. Plan-Execute has no action-requiring skill signal, so
+                // publish the summary unreviewed; runs with receipts are reviewed as before.
+                if(!TaskFinalizationCoordinator.eligible(false,ledger)) {
+                    planningService.completePlan(accessor.planId(),summary);
+                    return guardedOutput(state,total,calls,attempts).finalSummary(summary).finalSummaryThinking(result.thinking())
+                        .contentStreamed(false).thinkingStreamed(result.thinking()!=null&&!result.thinking().isEmpty()).build();
+                }
                 var review=finalizationCoordinator.review(chatModel,accessor.conversationId(),
                     vip.mate.agent.graph.guard.TaskFinalizationCoordinator.currentObjective(accessor.goal()),summary,
                     ledger,"Completed plan; summary correction only; do not restart steps.",window,attempts,run.maxIterations(),calls,
