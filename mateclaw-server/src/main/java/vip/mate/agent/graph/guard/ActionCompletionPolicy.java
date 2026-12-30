@@ -77,6 +77,11 @@ public final class ActionCompletionPolicy {
         if (question || terminal == '.' || terminal == '。' || terminal == '!'
                 || terminal == '！') start--;
         while (start >= 0 && "\n。！？.!?".indexOf(text.charAt(start)) < 0) start--;
+        String clause = text.substring(start + 1);
+        int comma = clause.lastIndexOf('，');
+        if (comma >= 0 && USER_INPUT_REQUEST.matcher(clause.substring(comma + 1).stripLeading()).find()) {
+            start += comma + 1;
+        }
         String sentence = text.substring(start + 1).stripLeading()
                 .replaceFirst("^(?:[-+*]|\\d+\\.)\\s+", "")
                 .replaceFirst("^(?:\\*\\*|__|\\*)", "");

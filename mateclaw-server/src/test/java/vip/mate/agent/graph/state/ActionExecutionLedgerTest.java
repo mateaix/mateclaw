@@ -12,6 +12,16 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ActionExecutionLedgerTest {
 
+    @Test
+    void handoffRequiresSuccessfulSealOfTheSameRun() {
+        for (String action : List.of("seal_run", "list")) {
+            var ledger = ActionExecutionLedger.fromEvents(List.of(
+                    GraphEventPublisher.toolStart("s", "team_tasks", "{\"action\":\"" + action + "\",\"runId\":\"42\"}"),
+                    GraphEventPublisher.toolComplete("s", "team_tasks", "✓ Team run 42 sealed; dispatch started.", true)));
+            assertEquals("seal_run".equals(action) ? "42" : null, ledger.receipts().get("s").sealedRunId());
+        }
+    }
+
     @Test void latestFullEvidenceSurvivesMergeWithoutRetainingOlderBodiesOrStaleIds() {
         var first=ActionExecutionLedger.fromEvents(List.of(new GraphEventPublisher.GraphEvent(
             GraphEventPublisher.EVENT_TOOL_COMPLETE,java.util.Map.of("toolCallId","first","toolName","calc","result","old".repeat(1000),"success",true),1)));

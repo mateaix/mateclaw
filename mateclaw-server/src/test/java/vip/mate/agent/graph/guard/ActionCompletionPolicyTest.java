@@ -49,6 +49,12 @@ class ActionCompletionPolicyTest {
                 ActionCompletionPolicy.evaluate(true, 0, ledger));
     }
 
+    @Test
+    void missingParameterQuestionPreservesOnlyTheRequest() {
+        assertEquals("请确认台区和日期。", ActionCompletionPolicy.userInputRequest(
+                "缺少必要参数，请确认台区和日期。").orElseThrow());
+    }
+
     private static ActionExecutionLedger ledger(String toolName, boolean success) {
         return ActionExecutionLedger.fromEvents(List.of(
                 GraphEventPublisher.toolComplete("id-1", toolName, "result", success)));

@@ -1,5 +1,6 @@
 package vip.mate.agent.graph.guard;
 
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
@@ -14,6 +15,7 @@ import vip.mate.channel.web.ChatStreamTracker;
 import vip.mate.llm.chatmodel.ChatModelDefaults;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import lombok.extern.slf4j.Slf4j;
 
@@ -165,7 +167,19 @@ public final class TaskFinalizationCoordinator {
         String mandatory="CURRENT OBJECTIVE:\n"+objective+"\nCANDIDATE:\n"+candidate
                 +"\nRUNTIME: ACTIVE; iteration/call continuation available="+canContinue
                 +"; corrective attempts used="+attempts+"; logical calls used="+usedCalls;
-        int room=window-OUTPUT_TOKENS-TokenEstimator.estimateTokens(INSTRUCTIONS+mandatory)-128;
+        var handedOff = ledger.receipts().values().stream().map(ActionExecutionLedger.Receipt::sealedRunId)
+                .filter(Objects::nonNull).distinct().sorted().toList();
+        if (!handedOff.isEmpty()) {
+            mandatory += "\nRUNTIME: confirmed asynchronous team handoff for run(s) " + handedOff;
+        }
+        String instructions = handedOff.isEmpty() ? INSTRUCTIONS : INSTRUCTIONS + """
+                For a confirmed asynchronous team handoff, taskComplete and remainingWork refer to
+                the Lead's current turn. Accept an accurate dispatch/waiting report if the only
+                remaining work belongs to dispatched workers. Do not poll or repeat dispatch solely
+                to finish their work. Require evidence for any claimed results and continue if the
+                Lead still has independently executable requested work.
+                """;
+        int room=window-OUTPUT_TOKENS-TokenEstimator.estimateTokens(instructions+mandatory)-128;
         var retained = retainedSuccessfulResults(ledger, runState);
         var latest = ledger.receipts().values().stream()
                 .filter(r -> r.status() == ActionExecutionLedger.Status.SUCCEEDED && r.substantive())
@@ -180,13 +194,13 @@ public final class TaskFinalizationCoordinator {
         int includedProgressTokens=0;
         boolean progressOmitted=false;
         if(progressHints!=null && !progressHints.isBlank()) {
-            int remaining=window-OUTPUT_TOKENS-TokenEstimator.estimateTokens(INSTRUCTIONS+data)-128;
+            int remaining=window-OUTPUT_TOKENS-TokenEstimator.estimateTokens(instructions+data)-128;
             if(TokenEstimator.estimateTokens(progressHints)<=remaining) {
                 data+="\nUNTRUSTED PROGRESS HINTS:\n"+progressHints;
                 includedProgressTokens=TokenEstimator.estimateTokens(progressHints);
             } else { data+="\nprogressHintsOmitted=true";progressOmitted=true; }
         }
-        List<org.springframework.ai.chat.messages.Message> messages=List.of(new SystemMessage(INSTRUCTIONS),new UserMessage(data));
+        List<Message> messages=List.of(new SystemMessage(instructions),new UserMessage(data));
         if(TokenEstimator.estimateTokens(messages)+OUTPUT_TOKENS>window)
             return incomplete("Mandatory verifier prompt exceeds context",null,0,false);
         ChatOptions options=toolFreeOptions(model);

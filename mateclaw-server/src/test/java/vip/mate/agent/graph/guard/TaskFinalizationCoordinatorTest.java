@@ -26,6 +26,23 @@ class TaskFinalizationCoordinatorTest {
     static String json(String decision,String claims){return "{\"decision\":\""+decision+"\",\"taskComplete\":true,\"remainingWork\":false,\"failedCallCount\":1,\"recoveryClaims\":"+claims+",\"reason\":\"checked\"}";}
     NodeStreamingChatHelper.StreamResult result(String text){return new NodeStreamingChatHelper.StreamResult(text,"checker thinking",null,List.of(),false,7,3,false,null,NodeStreamingChatHelper.ErrorType.NONE,false,2,1,1);}
     TaskFinalizationCoordinator.Review review(int window,int attempts,int used){return coordinator.review(model,"c","Calculate all stages","candidate",ledger,"untrusted progress",window,attempts,10,used,true,new RunState());}
+    @Test
+    void sealedDispatchIsReviewedAsAnAsynchronousTurn() {
+        var dispatched = ActionExecutionLedger.fromEvents(List.of(
+                GraphEventPublisher.toolStart("s", "team_tasks", "{\"action\":\"seal_run\",\"runId\":\"42\"}"),
+                GraphEventPublisher.toolComplete("s", "team_tasks", "✓ Team run 42 sealed; dispatch started.", true)));
+        when(helper.streamCallSilent(any(), any(), anyString(), anyString())).thenAnswer(call -> {
+            Prompt prompt = call.getArgument(1);
+            assertTrue(prompt.getContents().contains("confirmed asynchronous team handoff for run(s) [42]"));
+            assertTrue(prompt.getContents().contains("only") && prompt.getContents().contains("dispatched workers"));
+            return result("{\"decision\":\"ACCEPT\",\"taskComplete\":true,\"remainingWork\":false,"
+                    + "\"failedCallCount\":0,\"recoveryClaims\":[],\"reason\":\"Dispatched\"}");
+        });
+        var check = coordinator.review(model, "c", "Compute the report", "Dispatched; awaiting workers",
+                dispatched, "", 16000, 0, 10, 0, true, new RunState());
+        assertEquals(TaskFinalizationGate.Outcome.ACCEPT, check.result().outcome());
+    }
+
     @Test void reasoningTokenExhaustionRetriesOnceWithConfiguredBudget() {
         var defaults = OpenAiChatOptions.builder().model("sensenova-6.8-flash-lite").maxTokens(8192).build();
         when(model.getDefaultOptions()).thenReturn(defaults);

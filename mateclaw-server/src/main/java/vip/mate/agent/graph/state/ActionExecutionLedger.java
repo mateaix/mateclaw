@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.core.JsonParser;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
@@ -32,7 +33,7 @@ public final class ActionExecutionLedger {
     public record ProgressUpdate(String taskId, int percent) {}
 
     public record Receipt(String toolCallId, String toolName, Status status,
-                          String resultSummary, long completedAt, String operationIdentity, int resultChars, boolean progressOnly, ProgressUpdate progressUpdate) {
+                          String resultSummary, long completedAt, String operationIdentity, int resultChars, boolean progressOnly, ProgressUpdate progressUpdate, String sealedRunId) {
         public Receipt {
             if (!progressOnly || progressUpdate != null && (!validTaskId(progressUpdate.taskId())
                     || progressUpdate.percent() < 0 || progressUpdate.percent() > 100)) progressUpdate = null;
@@ -42,6 +43,13 @@ public final class ActionExecutionLedger {
                 operationIdentity = UNKNOWN_OPERATION;
             }
             if (!"team_tasks".equals(toolName) || UNKNOWN_OPERATION.equals(operationIdentity)) progressUpdate = null;
+        }
+
+        public Receipt(String toolCallId, String toolName, Status status,
+                       String resultSummary, long completedAt, String operationIdentity, int resultChars,
+                       boolean progressOnly, ProgressUpdate progressUpdate) {
+            this(toolCallId, toolName, status, resultSummary, completedAt, operationIdentity,
+                    resultChars, progressOnly, progressUpdate, null);
         }
 
         public Receipt(String toolCallId, String toolName, Status status,
@@ -107,6 +115,7 @@ public final class ActionExecutionLedger {
         // which request completed. Conflicting duplicate starts stay unknown.
         Map<String, String> operations = new LinkedHashMap<>();
         Map<String, String> operationTools = new LinkedHashMap<>();
+        Map<String, String> sealRequests = new LinkedHashMap<>();
         Map<String, Boolean> progressCalls = new LinkedHashMap<>();
         Map<String, ProgressUpdate> progressUpdates = new LinkedHashMap<>();
         for (GraphEventPublisher.GraphEvent event : events) {
@@ -120,6 +129,17 @@ public final class ActionExecutionLedger {
                     String.valueOf(event.data().getOrDefault("arguments", ""))));
             progressUpdates.put(id, teamProgressUpdate(name,
                     String.valueOf(event.data().getOrDefault("arguments", ""))));
+            if ("team_tasks".equals(name)) {
+                String args = String.valueOf(event.data().getOrDefault("arguments", ""));
+                try {
+                    var request = OPERATION_MAPPER.readTree(args);
+                    if (request != null && "seal_run".equals(request.path("action").asText())) {
+                        sealRequests.put(id, request.path("runId").asText());
+                    }
+                } catch (IOException ignored) {
+                    // Invalid arguments cannot establish a handoff.
+                }
+            }
             operationTools.put(id, name);
             operations.merge(id, identity, (first, next) -> first.equals(next) ? first : UNKNOWN_OPERATION);
         }
@@ -147,9 +167,27 @@ public final class ActionExecutionLedger {
                     name.equals(operationTools.get(id))
                             && !UNKNOWN_OPERATION.equals(operations.getOrDefault(id, UNKNOWN_OPERATION))
                             && success && acknowledgedProgress(String.valueOf(data.getOrDefault("result", "")))
-                            ? progressUpdates.get(id) : null));
+                            ? progressUpdates.get(id) : null,
+                    success && "team_tasks".equals(name) && name.equals(operationTools.get(id))
+                            && !UNKNOWN_OPERATION.equals(operations.get(id))
+                            ? acknowledgedSeal(sealRequests.get(id), result) : null));
         }
         return receipts.isEmpty() ? empty() : new ActionExecutionLedger(receipts, fullResults);
+    }
+
+    private static String acknowledgedSeal(String runId, String result) {
+        if (!validTaskId(runId)) return null;
+        String started = "✓ Team run " + runId + " sealed; dispatch started.";
+        String sealed = "Team run " + runId + " was already sealed; dispatch unchanged.";
+        String text = result.strip();
+        if (text.startsWith("\"")) {
+            try {
+                text = OPERATION_MAPPER.readValue(text, String.class);
+            } catch (IOException ignored) {
+                return null;
+            }
+        }
+        return started.equals(text) || sealed.equals(text) ? runId : null;
     }
 
     /** Progress changes metadata, not the substantive result used to verify the answer. */
