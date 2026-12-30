@@ -54,6 +54,13 @@ public class ModelCapabilityService {
         m.put("glm-4v-plus",   EnumSet.of(Modality.VISION, Modality.VIDEO));
         m.put("glm-4v-flash",  EnumSet.of(Modality.VISION));
         m.put("glm-4v",        EnumSet.of(Modality.VISION));
+        // GLM-5.4 and GLM-5.3-Flash take native image input (docs.bigmodel.cn lists video,
+        // image, text and file input for both). Only VISION is registered until video input
+        // is verified through this path. glm-5.3-flash also covers the flashx / flashx-legal
+        // aliases documented on the same page; plain glm-5.3 (and 5.2 / 5.1 / 5 / 4.7) stays
+        // text-only because the vendor does not list image input for them.
+        m.put("glm-5.4",        EnumSet.of(Modality.VISION));
+        m.put("glm-5.3-flash",  EnumSet.of(Modality.VISION));
 
         // ===== Alibaba Qwen-VL / Omni =====
         // Qwen3-VL (Sept 2025+, all sizes 2B/4B/8B/32B/30B-A3B/235B-A22B) and Qwen3.5-Omni
@@ -98,11 +105,16 @@ public class ModelCapabilityService {
 
         // ===== DeepSeek =====
         // All released DeepSeek chat models (deepseek-chat / deepseek-reasoner /
-        // deepseek-v3.x) are text-only, so there is no entry and they default to
+        // deepseek-v3.x) are text-only, so they have no entry and default to
         // text. Do NOT assume a future line is multimodal here: a wrong vision
         // assumption makes the router send image_url to a text model, which the
         // provider rejects with a 400. A genuinely multimodal model should declare
         // its modalities on the model config instead.
+        // deepseek-flash is the documented exception: DeepSeek's vision guide
+        // (https://api-docs.deepseek.com/zh-cn/guides/vision/) lists native image input for
+        // this exact model name. The legacy deepseek-v4-flash alias and deepseek-v4-pro are
+        // not listed there and stay text-only, which is why the prefix is not deepseek-v4.
+        m.put("deepseek-flash", EnumSet.of(Modality.VISION));
 
         // ===== ByteDance Doubao / Seed =====
         // Seed 2.0 Pro (Feb 2026) handles hour-long videos. Seed1.5-VL also supports video.
