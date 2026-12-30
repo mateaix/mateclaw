@@ -19,6 +19,7 @@ import vip.mate.workspace.conversation.ConversationService;
 
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 import java.util.concurrent.ScheduledFuture;
 
 /** Controlled write path for a delegated worker conversation. */
@@ -67,7 +68,7 @@ public class TeamWorkerInterventionService {
                 ChatOrigin origin = approvalService.restoreChatOrigin(claimedPending.getChatOrigin()).withApprovalId(claimedPending.getPendingId());
                 AgentService.ChatResult result;
                 try {
-                    result = turnGate.withPermit(permit, () -> agentService.chatWithReplayWithUsage(
+                    result = trackedTurn(intervention.conversationId(), permit, () -> agentService.chatWithReplayWithUsage(
                             intervention.agentId(), REPLAY_PROMPT, intervention.conversationId(),
                             claimedPending.getToolCallPayload(), origin));
                 } catch (RuntimeException error) {
@@ -170,7 +171,7 @@ public class TeamWorkerInterventionService {
                     intervention.conversationId(), requester, workspaceId, null);
             AgentService.ChatResult result;
             try {
-                result = turnGate.withPermit(permit, () -> agentService.chatWithUsage(
+                result = trackedTurn(intervention.conversationId(), permit, () -> agentService.chatWithUsage(
                         intervention.agentId(), feedback, intervention.conversationId(), origin));
             } catch (RuntimeException error) {
                 DecisionRecordingException recording = DecisionRecordingException.find(error);
@@ -248,6 +249,16 @@ public class TeamWorkerInterventionService {
     private void requireMemberIdle(Intervention intervention) {
         if (taskService.hasActiveTask(intervention.task().getTeamId(), intervention.agentId())) {
             throw new IllegalStateException("worker agent is already executing another team task");
+        }
+    }
+
+    private AgentService.ChatResult trackedTurn(String conversationId, ConversationTurnGate.Permit permit,
+                                                Supplier<AgentService.ChatResult> call) {
+        var handle = streamTracker.register(conversationId);
+        try {
+            return turnGate.withPermit(permit, call);
+        } finally {
+            streamTracker.complete(handle);
         }
     }
 

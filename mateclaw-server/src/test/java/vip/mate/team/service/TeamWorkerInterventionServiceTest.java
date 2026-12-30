@@ -1,5 +1,6 @@
 package vip.mate.team.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import vip.mate.agent.AgentService;
@@ -15,7 +16,9 @@ import vip.mate.team.model.TeamTaskStatus;
 import vip.mate.workspace.conversation.ConversationService;
 
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -70,11 +73,38 @@ class TeamWorkerInterventionServiceTest {
 
         service.approve(7L, 101L, "pending-42", "alice");
 
+        verify(streamTracker).register("worker-101");
         verify(conversationService).removeApprovalPlaceholders("worker-101");
         verify(replayPersistenceService).persist(101L, "pending-42", "worker-101",
                 "tool completed", AgentService.ChatResult.contentOnly("tool completed"));
         verify(dispatchService).settleOutcome(eq(task), eq("tool completed"), any(WorkerDecisionAdapter.Snapshot.class));
         verify(approvalService).consumeReplayClaim("pending-42", "alice");
+    }
+
+    @Test
+    void feedbackCanEnterToolCallbackImmediatelyAfterWorkerCompletion() {
+        var tracker = new ChatStreamTracker(new ObjectMapper());
+        tracker.complete(tracker.register("worker-101"));
+        var cancelled = new AtomicBoolean();
+        tracker.registerCancellationHook("worker-101", () -> cancelled.set(true));
+        assertTrue(cancelled.getAndSet(false));
+
+        service = new TeamWorkerInterventionService(taskService, governance, approvalService,
+                agentService, conversationService, new ConversationTurnGate(), tracker,
+                dispatchService, announceService, eventChannel, replayPersistenceService);
+        when(taskService.getTask(101L)).thenReturn(task(TeamTaskStatus.COMPLETED));
+        when(governance.resolve("worker-101", 11L, 101L)).thenReturn(Optional.of(context()));
+        when(taskService.resumeForWorkerFeedback(101L)).thenReturn(true);
+        when(agentService.chatWithUsage(eq(201L), anyString(), eq("worker-101"), any()))
+                .thenAnswer(call -> {
+                    assertTrue(tracker.isRunning("worker-101"));
+                    tracker.registerCancellationHook("worker-101", () -> cancelled.set(true)).run();
+                    return AgentService.ChatResult.contentOnly("done");
+                });
+
+        service.feedback(7L, 101L, "continue", "alice");
+        assertFalse(cancelled.get());
+        assertFalse(tracker.isRunning("worker-101"));
     }
 
     @Test

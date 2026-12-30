@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import vip.mate.agent.AgentService;
+import vip.mate.agent.runtime.ConversationTurnGate;
 import vip.mate.agent.model.AgentEntity;
 import vip.mate.agent.repository.AgentMapper;
 import vip.mate.agent.runtime.RunningConversationRegistry;
@@ -57,9 +58,6 @@ public class TeamAnnounceService {
     /** Re-check interval while waiting for a busy lead to go idle. */
     static final long BUSY_RETRY_MILLIS = 2000;
 
-    /** Give up waiting and wake the lead anyway after this many busy retries. */
-    static final int MAX_BUSY_RETRIES = 900; // ~30 minutes
-
     private static final ScheduledExecutorService DEBOUNCE_SCHEDULER =
             Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "team-announce-debounce");
@@ -78,6 +76,7 @@ public class TeamAnnounceService {
     private final RunningConversationRegistry runningConversations;
     private final ChatStreamTracker streamTracker;
     private final ConversationService conversationService;
+    private final ConversationTurnGate turnGate;
 
     /** Pending items stay isolated by run while lead wake turns serialize by conversation. */
     private final Map<BatchKey, PendingBatch> pending = new ConcurrentHashMap<>();
@@ -95,17 +94,11 @@ public class TeamAnnounceService {
         private final long sequence;
         private final List<AnnounceItem> items;
         private long readyAtMillis;
-        private int retries;
+        private int persistedItems;
 
         private PendingBatch(long sequence) {
-            this(sequence, new ArrayList<>(), 0, 0);
-        }
-
-        private PendingBatch(long sequence, List<AnnounceItem> items, long readyAtMillis, int retries) {
             this.sequence = sequence;
-            this.items = items;
-            this.readyAtMillis = readyAtMillis;
-            this.retries = retries;
+            this.items = new ArrayList<>();
         }
     }
 
@@ -180,7 +173,7 @@ public class TeamAnnounceService {
     }
 
     private void deliverOwned(BatchKey key, PendingBatch batch) {
-        try {
+        try (var permit = turnGate.tryAcquire(key.conversationId())) {
             List<AnnounceItem> items = batch.items;
             Long teamId = items.get(0).teamId();
             AgentTeamEntity team = teamService.getTeam(teamId);
@@ -188,15 +181,19 @@ public class TeamAnnounceService {
                 log.warn("Announce dropped: team {} vanished", teamId);
                 return;
             }
-            if (runningConversations.isActive(key.conversationId()) && batch.retries < MAX_BUSY_RETRIES) {
-                batch.retries++;
+            if (permit == null || runningConversations.isActive(key.conversationId())
+                    || streamTracker.isRunning(key.conversationId())) {
                 batch.readyAtMillis = System.currentTimeMillis() + BUSY_RETRY_MILLIS;
                 requeue(key, batch);
                 return;
             }
-            wakeLead(team, key, buildAnnouncement(items), List.copyOf(items));
+            var handle = streamTracker.register(key.conversationId());
+            try {
+                wakeLead(team, key, batch, permit);
+            } finally {
+                streamTracker.complete(handle);
+            }
         } catch (Exception e) {
-            batch.retries++;
             batch.readyAtMillis = System.currentTimeMillis() + BUSY_RETRY_MILLIS;
             requeue(key, batch);
             log.warn("Lead wake-up failed for conversation {} run {}: {}",
@@ -236,43 +233,42 @@ public class TeamAnnounceService {
 
     /** Start a fresh lead turn carrying the merged results; its reply reaches the user. */
     private void wakeLead(AgentTeamEntity team, BatchKey key,
-                          String message, List<AnnounceItem> items) {
+                          PendingBatch batch, ConversationTurnGate.Permit permit) {
+        List<AnnounceItem> items = batch.items;
+        String message = buildAnnouncement(items);
         String leadConversationId = key.conversationId();
-            List<String> taskIds = items.stream().map(item -> String.valueOf(item.taskId())).toList();
-            Map<String, Object> startPayload = new HashMap<>();
-            startPayload.put("teamId", String.valueOf(team.getId()));
-            startPayload.put("tasks", items.size());
-            if (taskIds.size() == 1) {
-                startPayload.put("taskId", taskIds.get(0));
-            } else {
-                startPayload.put("taskIds", taskIds);
-            }
-            if (key.runId() != null) {
-                startPayload.put("runId", String.valueOf(key.runId()));
-            }
-            streamTracker.broadcastObject(leadConversationId, "team_announce_start",
-                    startPayload);
-            // Persist the announce turn: message persistence is the caller's
-            // contract, and without it the lead's synthesized reply would
-            // vanish from the conversation history on the next reload.
-            // Role stays "user" (the agent context pipeline resolves the
-            // current turn's input from the last user row); the metadata type
-            // marks it as an internal orchestration note so the chat UI can
-            // render a compact system strip instead of a user bubble.
-            conversationService.saveMessage(leadConversationId, "user", message, null, "completed",
+        List<String> taskIds = items.stream().map(item -> String.valueOf(item.taskId())).toList();
+        Map<String, Object> startPayload = new HashMap<>();
+        startPayload.put("teamId", String.valueOf(team.getId()));
+        startPayload.put("tasks", items.size());
+        if (taskIds.size() == 1) {
+            startPayload.put("taskId", taskIds.get(0));
+        } else {
+            startPayload.put("taskIds", taskIds);
+        }
+        if (key.runId() != null) {
+            startPayload.put("runId", String.valueOf(key.runId()));
+        }
+        streamTracker.broadcastObject(leadConversationId, "team_announce_start",
+                startPayload);
+        if (batch.persistedItems < items.size()) {
+            var unsaved = items.subList(batch.persistedItems, items.size());
+            conversationService.saveMessage(leadConversationId, "user", buildAnnouncement(unsaved),
+                    null, "completed", 0, 0, null, null,
+                    announceMetadata("team_announce", key, taskIds.subList(batch.persistedItems, items.size())));
+            batch.persistedItems = items.size();
+        }
+        AgentService.ChatResult result = turnGate.withPermit(permit, () -> agentService.chatWithUsage(
+                team.getLeadAgentId(), message, leadConversationId));
+        String reply = result == null ? null : result.content();
+        if (reply != null && !reply.isBlank()) {
+            conversationService.saveMessage(leadConversationId, "assistant", reply, null, "completed",
                     0, 0, null, null,
-                    announceMetadata("team_announce", key, taskIds));
-            AgentService.ChatResult result = agentService.chatWithUsage(
-                    team.getLeadAgentId(), message, leadConversationId);
-            String reply = result == null ? null : result.content();
-            if (reply != null && !reply.isBlank()) {
-                conversationService.saveMessage(leadConversationId, "assistant", reply, null, "completed",
-                        0, 0, null, null,
-                        announceMetadata("team_announce_reply", key, taskIds));
-            }
-            Map<String, Object> replyPayload = new HashMap<>(startPayload);
-            replyPayload.put("content", reply == null ? "" : reply);
-            streamTracker.broadcastObject(leadConversationId, "team_announce_reply", replyPayload);
+                    announceMetadata("team_announce_reply", key, taskIds));
+        }
+        Map<String, Object> replyPayload = new HashMap<>(startPayload);
+        replyPayload.put("content", reply == null ? "" : reply);
+        streamTracker.broadcastObject(leadConversationId, "team_announce_reply", replyPayload);
         log.info("Team {} lead woken with {} task result(s)", team.getId(), items.size());
     }
 

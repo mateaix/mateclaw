@@ -7,6 +7,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import vip.mate.agent.AgentService;
+import vip.mate.agent.runtime.ConversationTurnGate;
 import vip.mate.agent.model.AgentEntity;
 import vip.mate.agent.repository.AgentMapper;
 import vip.mate.agent.runtime.RunningConversationRegistry;
@@ -112,7 +113,7 @@ class TeamAnnounceServiceTest {
         streamTracker = mock(ChatStreamTracker.class);
         conversationService = mock(ConversationService.class);
         service = new TeamAnnounceService(teamService, taskService, agentService, agentMapper,
-                runningConversations, streamTracker, conversationService);
+                runningConversations, streamTracker, conversationService, new ConversationTurnGate());
 
         AgentTeamEntity team = new AgentTeamEntity();
         team.setId(TEAM_ID);
@@ -194,6 +195,19 @@ class TeamAnnounceServiceTest {
         service.drain(new TeamAnnounceService.BatchKey(LEAD_CONV, RUN_ID));
 
         verify(agentService, after(300).never()).chatWithUsage(any(), anyString(), anyString());
+    }
+
+    @Test
+    void retryAfterModelFailurePersistsTheNoticeOnce() {
+        when(agentService.chatWithUsage(eq(LEAD_ID), anyString(), eq(LEAD_CONV)))
+                .thenThrow(new IllegalStateException("temporary failure"))
+                .thenReturn(AgentService.ChatResult.contentOnly("done"));
+        service.announceTaskSettled(settled(1L, TeamTaskStatus.COMPLETED, "done"));
+        service.drain(new TeamAnnounceService.BatchKey(LEAD_CONV, RUN_ID));
+        verify(streamTracker, timeout(6000)).broadcastObject(eq(LEAD_CONV), eq("team_announce_reply"), any());
+        verify(streamTracker, times(2)).register(LEAD_CONV);
+        verify(conversationService).saveMessage(eq(LEAD_CONV), eq("user"), anyString(), isNull(),
+                eq("completed"), eq(0), eq(0), isNull(), isNull(), anyString());
     }
 
     @Test
