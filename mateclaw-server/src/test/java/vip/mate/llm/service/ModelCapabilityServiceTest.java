@@ -119,6 +119,45 @@ class ModelCapabilityServiceTest {
     }
 
     @Test
+    @DisplayName("deepseek-flash -> VISION; deepseek-v4-flash alias and deepseek-v4-pro stay text-only")
+    void deepseekFlash_supportsVision() {
+        // DeepSeek's vision guide lists native image input for the exact name deepseek-flash.
+        assertTrue(service.supports("deepseek-flash", null, Modality.VISION),
+                "deepseek-flash accepts native image input — must not be skipped as text-only");
+        assertFalse(service.supports("deepseek-flash", null, Modality.VIDEO));
+
+        // Prefix match: the legacy alias used by the seed data's default model does not start
+        // with deepseek-flash. The vendor does not list image input for it, so it stays
+        // text-only rather than risking the 400 from issue #288; DB modalities can override.
+        assertFalse(service.supports("deepseek-v4-flash", null, Modality.VISION),
+                "legacy alias must not be assumed vision-capable without official confirmation");
+        assertFalse(service.supports("deepseek-v4-pro", null, Modality.VISION));
+    }
+
+    @Test
+    @DisplayName("glm-5.4 / glm-5.3-flash → VISION; other GLM-5.x lines stay text-only")
+    void glm54And53Flash_supportVision() {
+        // Zhipu lists image input for glm-5.4 and glm-5.3-flash (including the flashx and
+        // flashx-legal aliases documented on the same page). Video is not registered yet.
+        assertTrue(service.supports("glm-5.4", null, Modality.VISION),
+                "glm-5.4 accepts native image input — must not be skipped as text-only");
+        assertTrue(service.supports("glm-5.3-flash", null, Modality.VISION),
+                "glm-5.3-flash is natively multimodal — must not be skipped as text-only");
+        assertTrue(service.supports("glm-5.3-flashx", null, Modality.VISION));
+        assertTrue(service.supports("glm-5.3-flashx-legal", null, Modality.VISION));
+        assertFalse(service.supports("glm-5.4", null, Modality.VIDEO));
+        assertFalse(service.supports("glm-5.3-flash", null, Modality.VIDEO));
+
+        // Keep the prefix narrow: image input is not listed for plain glm-5.3 / 5.2 / 5.1 /
+        // 5 / 4.7, and sending an image to a text model is rejected with a 400 (issue #288).
+        assertFalse(service.supports("glm-5.3", null, Modality.VISION),
+                "glm-5.3-flash entry must not leak onto the text-only glm-5.3");
+        assertFalse(service.supports("glm-5.2", null, Modality.VISION));
+        assertFalse(service.supports("glm-5", null, Modality.VISION));
+        assertFalse(service.supports("glm-4.7", null, Modality.VISION));
+    }
+
+    @Test
     @DisplayName("Qwen3-VL (all sizes) and Qwen3.5-Omni support VIDEO")
     void qwen3Generation_supportsVideo() {
         assertTrue(service.supports("qwen3-vl-8b-instruct", null, Modality.VIDEO));
