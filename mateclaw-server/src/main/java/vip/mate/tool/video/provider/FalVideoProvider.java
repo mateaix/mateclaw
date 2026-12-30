@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
+import vip.mate.common.net.FalQueueUrls;
 import vip.mate.system.model.SystemSettingsDTO;
 import vip.mate.task.AsyncTaskService.TaskPollResult;
 import vip.mate.tool.video.*;
@@ -31,8 +32,12 @@ public class FalVideoProvider implements VideoGenerationProvider {
     private final ObjectMapper objectMapper;
 
     private static final String BASE_URL = "https://queue.fal.run";
-    private static final String STATUS_URL = "https://queue.fal.run";
     private static final String DEFAULT_MODEL = "fal-ai/kling-video/v1.6/pro/text-to-video";
+
+    /** Package-private so tests can point it at a local server. */
+    String requestUrl(String model, String requestId) {
+        return FalQueueUrls.request(model, requestId);
+    }
 
     @Override
     public String id() {
@@ -139,8 +144,8 @@ public class FalVideoProvider implements VideoGenerationProvider {
         String requestId = parts[1];
 
         try {
-            HttpResponse response = HttpRequest.get(
-                            STATUS_URL + "/" + model + "/requests/" + requestId + "/status")
+            String requestUrl = requestUrl(model, requestId);
+            HttpResponse response = HttpRequest.get(requestUrl + "/status")
                     .header("Authorization", "Key " + apiKey)
                     .timeout(15_000)
                     .execute();
@@ -150,9 +155,12 @@ public class FalVideoProvider implements VideoGenerationProvider {
 
             return switch (status) {
                 case "COMPLETED" -> {
+                    // A failed request also ends as COMPLETED, with an error beside it
+                    if (result.hasNonNull("error")) {
+                        yield TaskPollResult.failed(result.get("error").asText());
+                    }
                     // 完成后需要再获取结果
-                    HttpResponse resultResponse = HttpRequest.get(
-                                    STATUS_URL + "/" + model + "/requests/" + requestId)
+                    HttpResponse resultResponse = HttpRequest.get(requestUrl)
                             .header("Authorization", "Key " + apiKey)
                             .timeout(15_000)
                             .execute();

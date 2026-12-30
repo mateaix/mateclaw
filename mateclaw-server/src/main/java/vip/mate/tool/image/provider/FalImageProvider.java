@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import vip.mate.common.net.FalQueueUrls;
 import vip.mate.system.model.SystemSettingsDTO;
 import vip.mate.task.AsyncTaskService.TaskPollResult;
 import vip.mate.tool.image.*;
@@ -32,6 +33,11 @@ public class FalImageProvider implements ImageGenerationProvider {
 
     private static final String DEFAULT_MODEL = "fal-ai/flux/dev";
     private static final String QUEUE_BASE = "https://queue.fal.run";
+
+    /** Package-private so tests can point it at a local server. */
+    String requestUrl(String model, String requestId) {
+        return FalQueueUrls.request(model, requestId);
+    }
 
     @Override
     public String id() {
@@ -146,8 +152,8 @@ public class FalImageProvider implements ImageGenerationProvider {
             String requestId = parts[1];
 
             // 先检查状态
-            String statusUrl = QUEUE_BASE + "/" + model + "/requests/" + requestId + "/status";
-            HttpResponse statusResp = HttpRequest.get(statusUrl)
+            String requestUrl = requestUrl(model, requestId);
+            HttpResponse statusResp = HttpRequest.get(requestUrl + "/status")
                     .header("Authorization", "Key " + apiKey)
                     .timeout(15_000)
                     .execute();
@@ -157,9 +163,12 @@ public class FalImageProvider implements ImageGenerationProvider {
 
             return switch (status) {
                 case "COMPLETED" -> {
+                    // A failed request also ends as COMPLETED, with an error beside it
+                    if (statusResult.hasNonNull("error")) {
+                        yield TaskPollResult.failed(statusResult.get("error").asText());
+                    }
                     // 获取结果
-                    String resultUrl = QUEUE_BASE + "/" + model + "/requests/" + requestId;
-                    HttpResponse resultResp = HttpRequest.get(resultUrl)
+                    HttpResponse resultResp = HttpRequest.get(requestUrl)
                             .header("Authorization", "Key " + apiKey)
                             .timeout(15_000)
                             .execute();
