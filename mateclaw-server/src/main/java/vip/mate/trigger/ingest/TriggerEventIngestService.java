@@ -1,6 +1,7 @@
 package vip.mate.trigger.ingest;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -180,6 +181,10 @@ public class TriggerEventIngestService {
         if (!rateLimiter.tryAcquire(trigger.getId(), limit, Instant.now())) {
             return IngestResult.dropped(trigger.getId(), Reason.RATE_LIMITED);
         }
+        // The EXHAUSTED check above reads a snapshot; this one decides.
+        if (triggerMapper.reserveFire(trigger.getId()) == 0) {
+            return IngestResult.dropped(trigger.getId(), Reason.EXHAUSTED);
+        }
         if (asyncDispatch) {
             // Async path — submit dispatch to the bounded pool so the
             // caller (webhook / scheduler / runner thread) returns
@@ -228,24 +233,27 @@ public class TriggerEventIngestService {
 
     /**
      * Update the trigger row's bookkeeping based on the dispatch outcome.
-     * Only FIRED bumps {@code fireCount} and {@code lastFiredAt} — SKIPPED
-     * and FAILED outcomes were treated as fires before, which made the
-     * stats lie. {@code lastDispatchedAt} stamps every attempt so the UI
-     * can distinguish "never attempted" from "attempted but skipped".
+     * {@code fireCount} was already bumped by the reservation; only FIRED
+     * keeps it and stamps {@code lastFiredAt} — SKIPPED and FAILED give it
+     * back, as counting them as fires made the stats lie.
+     * {@code lastDispatchedAt} stamps every attempt so the UI can distinguish
+     * "never attempted" from "attempted but skipped". Writes only these
+     * columns: the entity in hand was read before the dispatch and would
+     * overwrite newer values.
      */
     private void persistDispatchOutcome(TriggerEntity trigger, DispatchResult outcome) {
         try {
-            LocalDateTime now = LocalDateTime.now();
-            trigger.setLastDispatchedAt(now);
-            if (outcome.fired()) {
-                trigger.setFireCount(
-                        (trigger.getFireCount() == null ? 0L : trigger.getFireCount()) + 1);
-                trigger.setLastFiredAt(now);
-                trigger.setLastError(null);
-            } else {
-                trigger.setLastError(outcome.reason());
+            if (!outcome.fired()) {
+                triggerMapper.releaseFire(trigger.getId());
             }
-            triggerMapper.updateById(trigger);
+            LocalDateTime now = LocalDateTime.now();
+            LambdaUpdateWrapper<TriggerEntity> update = new LambdaUpdateWrapper<TriggerEntity>()
+                    .eq(TriggerEntity::getId, trigger.getId())
+                    .set(TriggerEntity::getLastDispatchedAt, now)
+                    .set(TriggerEntity::getUpdateTime, now)
+                    .set(TriggerEntity::getLastError, outcome.fired() ? null : outcome.reason())
+                    .set(outcome.fired(), TriggerEntity::getLastFiredAt, now);
+            triggerMapper.update(null, update);
         } catch (Exception e) {
             // Best-effort bookkeeping — never let a stats write fail ingest.
             log.warn("Trigger {} bookkeeping update failed: {}", trigger.getId(), e.getMessage());
