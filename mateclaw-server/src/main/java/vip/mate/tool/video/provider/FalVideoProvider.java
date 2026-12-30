@@ -164,8 +164,14 @@ public class FalVideoProvider implements VideoGenerationProvider {
                             .header("Authorization", "Key " + apiKey)
                             .timeout(15_000)
                             .execute();
+                    int httpStatus = resultResponse.getStatus();
+                    if (httpStatus == 408 || httpStatus == 429 || httpStatus >= 500) yield null;
+                    if (!resultResponse.isOk()) yield TaskPollResult.failed("fal result HTTP " + httpStatus);
                     JsonNode resultBody = objectMapper.readTree(resultResponse.body());
                     String videoUrl = extractVideoUrl(resultBody);
+                    if (videoUrl == null || videoUrl.isBlank()) {
+                        yield TaskPollResult.failed("fal result is missing the video URL");
+                    }
                     yield TaskPollResult.succeeded(videoUrl, null, resultBody.toString());
                 }
                 case "FAILED" -> TaskPollResult.failed(
@@ -187,15 +193,15 @@ public class FalVideoProvider implements VideoGenerationProvider {
         // fal.ai 通常返回 video.url 或 video[0].url
         JsonNode video = resultBody.path("video");
         if (video.has("url")) {
-            return video.get("url").asText();
+            return video.get("url").textValue();
         }
         if (video.isArray() && !video.isEmpty()) {
-            return video.get(0).path("url").asText(null);
+            return video.get(0).path("url").textValue();
         }
         // 有些模型用 output.video
         JsonNode output = resultBody.path("output");
         if (output.has("video")) {
-            return output.path("video").path("url").asText(null);
+            return output.path("video").path("url").textValue();
         }
         return null;
     }

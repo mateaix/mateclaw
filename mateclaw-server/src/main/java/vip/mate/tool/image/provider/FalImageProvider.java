@@ -172,8 +172,14 @@ public class FalImageProvider implements ImageGenerationProvider {
                             .header("Authorization", "Key " + apiKey)
                             .timeout(15_000)
                             .execute();
+                    int httpStatus = resultResp.getStatus();
+                    if (httpStatus == 408 || httpStatus == 429 || httpStatus >= 500) yield null;
+                    if (!resultResp.isOk()) yield TaskPollResult.failed("fal result HTTP " + httpStatus);
                     JsonNode resultData = objectMapper.readTree(resultResp.body());
                     String imageUrl = extractImageUrl(resultData);
+                    if (imageUrl == null || imageUrl.isBlank()) {
+                        yield TaskPollResult.failed("fal result is missing the image URL");
+                    }
                     yield TaskPollResult.imageSucceeded(imageUrl, resultData.toString());
                 }
                 case "FAILED" -> {
@@ -192,7 +198,7 @@ public class FalImageProvider implements ImageGenerationProvider {
     private String extractImageUrl(JsonNode result) {
         JsonNode images = result.path("images");
         if (images.isArray() && !images.isEmpty()) {
-            return images.get(0).path("url").asText(null);
+            return images.get(0).path("url").textValue();
         }
         return null;
     }

@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.net.URI;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 @Tag("media-gen")
 class FalVideoProviderTest {
@@ -47,6 +48,24 @@ class FalVideoProviderTest {
         assertEquals(app + "/requests/r1/status", server.takeRequest().getPath());
         assertEquals(app + "/requests/r1", server.takeRequest().getPath());
         assertEquals("https://v3.fal.media/clip.mp4", result.videoUrl());
+    }
+
+    @Test
+    void completedResultRequiresAMediaUrl() {
+        server.enqueue(new MockResponse().setBody("{\"status\":\"COMPLETED\"}"));
+        server.enqueue(new MockResponse().setBody("{\"video\":{\"url\":null}}"));
+
+        TaskPollResult result = provider.checkStatus("fal-ai/luma-dream-machine|r1", new SystemSettingsDTO());
+
+        assertEquals("failed", result.state());
+    }
+
+    @Test
+    void temporaryResultFailureCanBePolledAgain() {
+        server.enqueue(new MockResponse().setBody("{\"status\":\"COMPLETED\"}"));
+        server.enqueue(new MockResponse().setResponseCode(503));
+
+        assertNull(provider.checkStatus("fal-ai/luma-dream-machine|r1", new SystemSettingsDTO()));
     }
 
     @Test
