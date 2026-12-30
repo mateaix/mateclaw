@@ -411,13 +411,15 @@ class TeamControllerTest {
 
     @Test
     void approveHappyPathStillReturnsTask() {
-        when(taskService.getTask(TASK_ID)).thenReturn(task(TEAM_ID, "in_review"));
+        var completed = task(TEAM_ID, "completed");
+        when(taskService.getTask(TASK_ID)).thenReturn(task(TEAM_ID, "in_review"), completed);
         when(taskService.approveTask(TASK_ID)).thenReturn(List.of(200L));
 
         R<TeamController.TaskVO> r = controller.approve(TEAM_ID, TASK_ID, null);
 
         assertEquals(200, r.getCode());
         assertNotNull(r.getData());
+        verify(announceService).announceTaskSettled(completed);
         verify(dispatchService).requestDispatch(TEAM_ID);
     }
 

@@ -211,10 +211,12 @@ public class TeamController {
             List<Long> released = taskService.approveTask(taskId);
             recordUserEvent(id, taskId, TeamTaskEventEntity.APPROVED, principal, null);
             publishBoardEvent(taskId, "team_task_approved");
+            TeamTaskEntity settled = taskService.getTask(taskId);
+            announceService.announceTaskSettled(settled);
             if (!released.isEmpty()) {
                 dispatchService.requestDispatch(id);
             }
-            return R.ok(toTaskVO(taskService.getTask(taskId)));
+            return R.ok(toTaskVO(settled));
         });
     }
 
