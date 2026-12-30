@@ -108,6 +108,23 @@ class TeamWorkerInterventionServiceTest {
     }
 
     @Test
+    void stagedSelfCompletionResumesFinalizationWithoutExecutingTheToolAgain() {
+        var settled = task(TeamTaskStatus.IN_REVIEW);
+        when(taskService.getTask(101L)).thenReturn(settled);
+        when(taskService.stagedToolReplayResult(settled)).thenReturn("done");
+        when(taskService.isToolReplayMessagePersisted(settled)).thenReturn(true);
+        when(governance.resolve("worker-101", 11L, 101L)).thenReturn(Optional.of(context()));
+        when(approvalService.getReplayClaim("pending-42")).thenReturn(Optional.of(pending("pending-42")));
+
+        service.approve(7L, 101L, "pending-42", "alice");
+
+        verify(agentService, never()).chatWithReplayWithUsage(any(), any(), any(), any(), any());
+        verify(replayPersistenceService).finalizeSettled(101L, "pending-42", "alice");
+        verify(taskService, never()).resumeAfterToolApproval(any(), any());
+        verify(dispatchService).settleOutcome(eq(settled), eq("done"), any(WorkerDecisionAdapter.Snapshot.class));
+    }
+
+    @Test
     void canonicalLinkMismatchRejectsBeforeApprovalMutation() {
         TeamTaskEntity task = task(TeamTaskStatus.AWAITING_APPROVAL);
         when(taskService.getTask(101L)).thenReturn(task);

@@ -719,8 +719,10 @@ public class TeamTaskService {
         TeamTaskEntity task = requireTask(taskId);
         JSONObject metadata = parseMetadata(task.getMetadata());
         JSONObject currentApproval = metadata.getJSONObject("toolApproval");
-        if (!TeamTaskStatus.IN_PROGRESS.equals(task.getStatus())
+        boolean settled = isReplaySettled(task);
+        if ((!settled && !TeamTaskStatus.IN_PROGRESS.equals(task.getStatus()))
                 || currentApproval == null
+                || (settled && !currentApproval.getBool("replayInProgress", false))
                 || !Objects.equals(pendingId, currentApproval.getStr("pendingId"))) {
             throw new IllegalStateException("tool approval is no longer current for task #"
                     + task.getTaskNumber());
@@ -731,13 +733,17 @@ public class TeamTaskService {
                 .set("replayResult", truncate(reply == null ? "" : reply,
                         MAX_STAGED_REPLAY_RESULT_CHARS));
         metadata.set("toolApproval", approval);
-        boolean staged = taskMapper.update(null, Wrappers.<TeamTaskEntity>lambdaUpdate()
+        var update = Wrappers.<TeamTaskEntity>lambdaUpdate()
                 .eq(TeamTaskEntity::getId, taskId)
-                .eq(TeamTaskEntity::getStatus, TeamTaskStatus.IN_PROGRESS)
-                .set(TeamTaskEntity::getStatus, TeamTaskStatus.AWAITING_APPROVAL)
-                .set(TeamTaskEntity::getReason, "Approved tool completed; finalizing result")
-                .set(TeamTaskEntity::getMetadata, metadata.toString())
-                .set(TeamTaskEntity::getLockExpiresAt, null)) == 1;
+                .eq(TeamTaskEntity::getStatus, task.getStatus())
+                .eq(TeamTaskEntity::getMetadata, task.getMetadata())
+                .set(TeamTaskEntity::getMetadata, metadata.toString());
+        if (!settled) {
+            update.set(TeamTaskEntity::getStatus, TeamTaskStatus.AWAITING_APPROVAL)
+                    .set(TeamTaskEntity::getReason, "Approved tool completed; finalizing result")
+                    .set(TeamTaskEntity::getLockExpiresAt, null);
+        }
+        boolean staged = taskMapper.update(null, update) == 1;
         if (staged) {
             projectTask(taskId);
         }
@@ -794,14 +800,38 @@ public class TeamTaskService {
         TeamTaskEntity task = requireTask(taskId);
         JSONObject metadata = parseMetadata(task.getMetadata());
         JSONObject approval = metadata.getJSONObject("toolApproval");
-        if (approval == null || !Objects.equals(pendingId, approval.getStr("pendingId"))) {
+        if ((!TeamTaskStatus.AWAITING_APPROVAL.equals(task.getStatus()) && !isReplaySettled(task))
+                || approval == null || !approval.containsKey("replayResult")
+                || approval.getBool("messagePersisted", false) || !Objects.equals(pendingId, approval.getStr("pendingId"))) {
             return false;
         }
         approval.set("messagePersisted", true);
         metadata.set("toolApproval", approval);
         return taskMapper.update(null, Wrappers.<TeamTaskEntity>lambdaUpdate()
                 .eq(TeamTaskEntity::getId, taskId)
-                .eq(TeamTaskEntity::getStatus, TeamTaskStatus.AWAITING_APPROVAL)
+                .eq(TeamTaskEntity::getStatus, task.getStatus())
+                .eq(TeamTaskEntity::getMetadata, task.getMetadata())
+                .set(TeamTaskEntity::getMetadata, metadata.toString())) == 1;
+    }
+
+    static boolean isReplaySettled(TeamTaskEntity task) {
+        return task != null && (TeamTaskStatus.COMPLETED.equals(task.getStatus())
+                || TeamTaskStatus.IN_REVIEW.equals(task.getStatus()));
+    }
+
+    boolean clearSettledReplay(Long taskId, String pendingId) {
+        TeamTaskEntity task = requireTask(taskId);
+        JSONObject metadata = parseMetadata(task.getMetadata());
+        JSONObject approval = metadata.getJSONObject("toolApproval");
+        if (!isReplaySettled(task) || approval == null || !approval.containsKey("replayResult")
+                || !Objects.equals(pendingId, approval.getStr("pendingId"))) {
+            return false;
+        }
+        metadata.remove("toolApproval");
+        return taskMapper.update(null, Wrappers.<TeamTaskEntity>lambdaUpdate()
+                .eq(TeamTaskEntity::getId, taskId)
+                .eq(TeamTaskEntity::getStatus, task.getStatus())
+                .eq(TeamTaskEntity::getMetadata, task.getMetadata())
                 .set(TeamTaskEntity::getMetadata, metadata.toString())) == 1;
     }
 

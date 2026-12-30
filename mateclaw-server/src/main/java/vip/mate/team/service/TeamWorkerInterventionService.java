@@ -43,8 +43,9 @@ public class TeamWorkerInterventionService {
 
     public TeamTaskEntity approve(Long teamId, Long taskId, String pendingId, String requester) {
         Intervention intervention = requireIntervention(teamId, taskId);
-        if (!vip.mate.team.model.TeamTaskStatus.AWAITING_APPROVAL.equals(
-                intervention.task().getStatus())) {
+        if (!TeamTaskStatus.AWAITING_APPROVAL.equals(intervention.task().getStatus())
+                && !(TeamTaskService.isReplaySettled(intervention.task())
+                && taskService.stagedToolReplayResult(intervention.task()) != null)) {
             return intervention.task();
         }
         if (taskService.isToolReplayOutcomeUncertain(intervention.task())) {
@@ -54,9 +55,9 @@ public class TeamWorkerInterventionService {
         PendingApproval pending = requireReplayApproval(intervention, pendingId);
         ScheduledFuture<?> heartbeat = null;
         try (ConversationTurnGate.Permit permit = reserve(intervention.conversationId())) {
-            requireMemberIdle(intervention);
             String reply = taskService.stagedToolReplayResult(intervention.task());
             if (reply == null) {
+                requireMemberIdle(intervention);
                 PendingApproval claimedPending = claimReplay(
                         intervention, pendingId, requester, pending);
                 if (!taskService.resumeAfterToolApproval(taskId, pendingId)) {
@@ -89,6 +90,13 @@ public class TeamWorkerInterventionService {
                     && !reply.isBlank()) {
                 replayPersistenceService.persist(taskId, pendingId,
                         intervention.conversationId(), reply, null);
+            }
+            if (TeamTaskService.isReplaySettled(taskService.getTask(taskId))) {
+                replayPersistenceService.finalizeSettled(taskId, pendingId, requester);
+                var original = intervention.task();
+                dispatchService.settleOutcome(original, reply, WorkerDecisionAdapter.Snapshot.capture(original));
+                dispatchService.requestDispatch(teamId);
+                return taskService.getTask(taskId);
             }
             ResolveOutcome consumed = approvalService.consumeReplayClaim(pendingId, requester);
             if (!consumed.isConsumed()) {

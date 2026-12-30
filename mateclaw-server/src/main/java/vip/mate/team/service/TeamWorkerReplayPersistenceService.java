@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vip.mate.agent.AgentService;
+import vip.mate.approval.ApprovalWorkflowService;
 import vip.mate.workspace.conversation.ConversationService;
 
 /** Atomically records a replay reply and its task-level idempotency marker. */
@@ -13,6 +14,16 @@ public class TeamWorkerReplayPersistenceService {
 
     private final ConversationService conversationService;
     private final TeamTaskService taskService;
+
+    private final ApprovalWorkflowService approvalService;
+
+    @Transactional
+    public void finalizeSettled(Long taskId, String pendingId, String requester) {
+        if (!taskService.clearSettledReplay(taskId, pendingId)
+                || !approvalService.consumeReplayClaim(pendingId, requester).isConsumed()) {
+            throw new IllegalStateException("settled replay could not be finalized");
+        }
+    }
 
     @Transactional
     public void persist(Long taskId, String pendingId, String conversationId,

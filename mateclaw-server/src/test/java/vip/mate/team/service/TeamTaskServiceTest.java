@@ -673,6 +673,18 @@ class TeamTaskServiceTest {
     }
 
     @Test
+    void replayCanStageAfterWorkerCompletesItsOwnTask() {
+        for (String status : List.of(TeamTaskStatus.COMPLETED, TeamTaskStatus.IN_REVIEW)) {
+            TeamTaskEntity settled = runTask(5L, status);
+            settled.setMetadata("{\"toolApproval\":{\"pendingId\":\"p\",\"replayInProgress\":true}}");
+            when(taskMapper.selectById(5L)).thenReturn(settled);
+            when(taskMapper.update(isNull(), any())).thenReturn(1);
+            assertTrue(service.stageToolReplayResult(5L, "p", "receipt"));
+            assertThrows(IllegalStateException.class, () -> service.stageToolReplayResult(5L, "old", "receipt"));
+        }
+    }
+
+    @Test
     @DisplayName("a claimed replay can be stopped after failure but not after a result is staged")
     void abortClaimedReplayHasExplicitGuard() {
         TeamTaskEntity waiting = runTask(5L, TeamTaskStatus.AWAITING_APPROVAL);

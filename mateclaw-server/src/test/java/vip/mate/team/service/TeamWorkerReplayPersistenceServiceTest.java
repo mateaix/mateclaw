@@ -2,6 +2,7 @@ package vip.mate.team.service;
 
 import org.junit.jupiter.api.Test;
 import vip.mate.agent.AgentService;
+import vip.mate.approval.ApprovalWorkflowService;
 import vip.mate.workspace.conversation.ConversationService;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -16,7 +17,7 @@ class TeamWorkerReplayPersistenceServiceTest {
         ConversationService conversations = mock(ConversationService.class);
         TeamTaskService tasks = mock(TeamTaskService.class);
         TeamWorkerReplayPersistenceService service =
-                new TeamWorkerReplayPersistenceService(conversations, tasks);
+                new TeamWorkerReplayPersistenceService(conversations, tasks, mock(ApprovalWorkflowService.class));
         AgentService.ChatResult result = AgentService.ChatResult.contentOnly("done");
         when(tasks.markToolReplayMessagePersisted(101L, "pending-42")).thenReturn(false);
 
