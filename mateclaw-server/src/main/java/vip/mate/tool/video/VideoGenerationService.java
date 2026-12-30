@@ -16,6 +16,7 @@ import vip.mate.workspace.conversation.model.MessageContentPart;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 视频生成服务 — 统一入口，处理 provider 选择、参数归一化、fallback、异步提交
@@ -144,7 +145,7 @@ public class VideoGenerationService {
             asyncTaskService.startPolling(
                     task.getTaskId(),
                     providerTaskId -> provider.checkStatus(providerTaskId, systemSettingService.getAllSettings()),
-                    (completedTask, pollResult) -> handleCompletion(completedTask, pollResult)
+                    (completedTask, pollResult) -> handleCompletion(completedTask, pollResult, provider)
             );
 
             return VideoGenerationResult.success(task.getTaskId(), submitResult.getProviderName());
@@ -157,7 +158,8 @@ public class VideoGenerationService {
     /**
      * 任务完成时的回写逻辑：下载视频 → 保存消息 → 广播 SSE
      */
-    private void handleCompletion(AsyncTaskEntity task, TaskPollResult result) {
+    private void handleCompletion(AsyncTaskEntity task, TaskPollResult result,
+                                  VideoGenerationProvider provider) {
         // The conversation may have been deleted while the poller was running.
         // Gate every post-completion side effect — file write, message save,
         // success/failure broadcast — so we never write to a tombstoned
@@ -178,8 +180,9 @@ public class VideoGenerationService {
                     return;
                 }
 
-                // 下载视频到本地
-                Path localPath = fileDownloader.download(videoUrl, task.getConversationId(), task.getTaskId());
+                // Download locally, with the provider's credential when its files need one
+                Map<String, String> headers = provider.downloadHeaders(videoUrl, systemSettingService.getAllSettings());
+                Path localPath = fileDownloader.download(videoUrl, headers, task.getConversationId(), task.getTaskId());
                 String servingUrl = fileDownloader.toServingUrl(task.getConversationId(), localPath);
 
                 // 保存 assistant 消息（含 video content part）

@@ -72,7 +72,7 @@ Because it uses the native `generateContent` endpoint, the image tool passes inp
 - **Nano Banana Pro** — `gemini-3-pro-image-preview` (default)
 - **Nano Banana** — `gemini-2.5-flash-image` (another Google image model)
 
-### Video generation — six providers
+### Video generation — seven providers
 
 - **DashScope** — Tongyi Wanxiang video
 - **Runway** — Gen-2 / Gen-3 via API
@@ -80,6 +80,7 @@ Because it uses the native `generateContent` endpoint, the image tool passes inp
 - **Fal** — fast inference pipeline
 - **CogVideo** — Zhipu CogVideoX
 - **Kling** — Kuaishou Kling video generation
+- **MartLLM** — one key for Seedance, Kling, Veo, Wan and other video models; defaults to Seedance 2.6 Flash, or set any id from `GET https://api.martllm.com/v1/models?type=video`. Text-to-video and image-to-video; a job that fails costs nothing. [Get a key](https://martllm.com/signup?ref=agent:mateclaw&next=/dashboard/keys)
 
 Same async-attach model as image generation. Videos appear inline in the chat once rendering finishes — in the same bubble where the agent first said "working on it".
 

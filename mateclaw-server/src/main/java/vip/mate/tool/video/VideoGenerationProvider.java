@@ -3,6 +3,7 @@ package vip.mate.tool.video;
 import vip.mate.system.model.SystemSettingsDTO;
 import vip.mate.task.AsyncTaskService.TaskPollResult;
 
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -58,4 +59,16 @@ public interface VideoGenerationProvider {
      * @return 轮询结果
      */
     TaskPollResult checkStatus(String providerTaskId, SystemSettingsDTO config);
+
+    /**
+     * Headers to send when downloading the finished video, for a provider whose
+     * files need its credential. Empty by default: a plain GET of a CDN link.
+     *
+     * @param videoUrl the URL {@link #checkStatus} returned
+     * @param config   system settings
+     * @return request headers, never null
+     */
+    default Map<String, String> downloadHeaders(String videoUrl, SystemSettingsDTO config) {
+        return Map.of();
+    }
 }
