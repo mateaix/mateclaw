@@ -67,6 +67,7 @@ export function useProviderForm(deps: ListDeps) {
     if (id === 'anthropic') return 'https://api.anthropic.com'
     if (id === 'ollama') return 'http://localhost:11434'
     if (id === 'lmstudio') return 'http://localhost:1234/v1'
+    if (id === 'rapid-mlx') return 'http://127.0.0.1:8000/v1'
     if (id === 'gemini') return 'https://generativelanguage.googleapis.com'
     if (id === 'openrouter') return 'https://openrouter.ai/api/v1'
     if (id === 'zhipu-cn') return 'https://open.bigmodel.cn/api/paas/v4'
@@ -85,6 +86,7 @@ export function useProviderForm(deps: ListDeps) {
     if (id === 'anthropic') return t('settings.model.hints.anthropic')
     if (id === 'ollama') return t('settings.model.hints.ollama')
     if (id === 'lmstudio') return t('settings.model.hints.lmstudio')
+    if (id === 'rapid-mlx') return t('settings.model.hints.rapidMlx')
     if (id === 'gemini') return t('settings.model.hints.gemini')
     if (id === 'openrouter') return t('settings.model.hints.openrouter')
     if (id === 'zhipu-cn') return t('settings.model.hints.zhipu')

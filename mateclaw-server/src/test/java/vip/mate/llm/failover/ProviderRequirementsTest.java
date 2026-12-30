@@ -72,6 +72,18 @@ class ProviderRequirementsTest {
     }
 
     @Test
+    @DisplayName("Rapid-MLX local: rapid-mlx-specific hint, also matches rapidmlx / rapid_mlx")
+    void rapidMlxLocal() {
+        ProviderRequirements.Required r = ProviderRequirements.of(local("rapid-mlx"));
+        assertEquals("provider.hint.rapidMlxBaseUrlExample", r.hintKey());
+        assertEquals("http://127.0.0.1:8000/v1", r.hintArgs().get("example"));
+        assertEquals("provider.hint.rapidMlxBaseUrlExample",
+                ProviderRequirements.of(local("rapidmlx")).hintKey());
+        assertEquals("provider.hint.rapidMlxBaseUrlExample",
+                ProviderRequirements.of(local("rapid_mlx")).hintKey());
+    }
+
+    @Test
     @DisplayName("vLLM local: vllm-specific hint")
     void vllmLocal() {
         ProviderRequirements.Required r = ProviderRequirements.of(local("vllm"));
