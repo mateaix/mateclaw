@@ -72,7 +72,7 @@ Google 的图像生成走 **Nano Banana Pro**（`gemini-3-pro-image-preview`）�
 - **Nano Banana Pro** —— `gemini-3-pro-image-preview`（默认）
 - **Nano Banana** —— `gemini-2.5-flash-image`（另一个 Google 图像模型）
 
-### 视频生成 —— 六个供应商
+### 视频生成 —— 七个供应商
 
 - **DashScope**——通义万相视频
 - **Runway**——API 调 Gen-2 / Gen-3
@@ -80,6 +80,7 @@ Google 的图像生成走 **Nano Banana Pro**（`gemini-3-pro-image-preview`）�
 - **Fal**——快速推理管线
 - **CogVideo**——智谱 CogVideoX
 - **Kling**——快手可灵视频生成
+- **MartLLM**——一个 Key 调用 Seedance、Kling、Veo、Wan 等视频模型；默认 Seedance 2.6 Flash，也可填 `GET https://api.martllm.com/v1/models?type=video` 里的任意模型 id。支持文生视频和图生视频，失败的任务不收费。[获取 Key](https://martllm.com/signup?ref=agent:mateclaw&next=/dashboard/keys)
 
 异步挂载逻辑和图像一样。视频渲染完成后直接出现在 Agent 当初说"正在处理"的那个气泡里。
 

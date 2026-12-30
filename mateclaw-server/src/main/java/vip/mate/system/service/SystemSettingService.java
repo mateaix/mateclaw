@@ -110,6 +110,7 @@ public class SystemSettingService {
     private static final String KLING_ACCESS_KEY_KEY = "klingAccessKey";
     private static final String KLING_SECRET_KEY_KEY = "klingSecretKey";
     private static final String RUNWAY_API_KEY_KEY = "runwayApiKey";
+    private static final String MARTLLM_API_KEY_KEY = "martllmApiKey";
     private static final String MINIMAX_API_KEY_KEY = "minimaxApiKey";
     private static final String MINIMAX_REGION_KEY = "minimaxRegion";
 
@@ -121,7 +122,7 @@ public class SystemSettingService {
     private static final Set<String> SENSITIVE_KEYS = Set.of(
             SERPER_API_KEY_KEY, TAVILY_API_KEY_KEY, WEIXINOA_APP_SECRET_KEY,
             ZHIPU_API_KEY_KEY, FAL_API_KEY_KEY, KLING_ACCESS_KEY_KEY, KLING_SECRET_KEY_KEY,
-            RUNWAY_API_KEY_KEY, MINIMAX_API_KEY_KEY, DSH_API_KEY_KEY);
+            RUNWAY_API_KEY_KEY, MARTLLM_API_KEY_KEY, MINIMAX_API_KEY_KEY, DSH_API_KEY_KEY);
 
     private final SystemSettingMapper systemSettingMapper;
     private final SearchProviderRegistry searchProviderRegistry;
@@ -202,6 +203,7 @@ public class SystemSettingService {
         dto.setKlingAccessKeyMasked(maskApiKey(getValue(KLING_ACCESS_KEY_KEY, "")));
         dto.setKlingSecretKeyMasked(maskApiKey(getValue(KLING_SECRET_KEY_KEY, "")));
         dto.setRunwayApiKeyMasked(maskApiKey(getValue(RUNWAY_API_KEY_KEY, "")));
+        dto.setMartllmApiKeyMasked(maskApiKey(getValue(MARTLLM_API_KEY_KEY, "")));
         dto.setMinimaxApiKeyMasked(maskApiKey(getValue(MINIMAX_API_KEY_KEY, "")));
         dto.setMinimaxRegion(getValue(MINIMAX_REGION_KEY, "global"));
 
@@ -272,6 +274,7 @@ public class SystemSettingService {
         dto.setKlingAccessKey(getValue(KLING_ACCESS_KEY_KEY, ""));
         dto.setKlingSecretKey(getValue(KLING_SECRET_KEY_KEY, ""));
         dto.setRunwayApiKey(getValue(RUNWAY_API_KEY_KEY, ""));
+        dto.setMartllmApiKey(getValue(MARTLLM_API_KEY_KEY, ""));
         dto.setMinimaxApiKey(getValue(MINIMAX_API_KEY_KEY, ""));
         return dto;
     }
@@ -417,6 +420,9 @@ public class SystemSettingService {
         }
         if (dto.getRunwayApiKey() != null && !dto.getRunwayApiKey().isBlank()) {
             saveValue(RUNWAY_API_KEY_KEY, dto.getRunwayApiKey(), "Runway API Key");
+        }
+        if (dto.getMartllmApiKey() != null && !dto.getMartllmApiKey().isBlank()) {
+            saveValue(MARTLLM_API_KEY_KEY, dto.getMartllmApiKey(), "MartLLM API Key");
         }
         if (dto.getMinimaxApiKey() != null && !dto.getMinimaxApiKey().isBlank()) {
             saveValue(MINIMAX_API_KEY_KEY, dto.getMinimaxApiKey(), "MiniMax API Key");

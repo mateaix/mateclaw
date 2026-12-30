@@ -34,6 +34,7 @@
             <option value="fal">fal.ai (Kling/Runway/Luma)</option>
             <option value="kling">快手可灵 Kling</option>
             <option value="runway">Runway</option>
+            <option value="martllm">MartLLM (Seedance/Kling/Veo/Wan)</option>
             <option value="minimax">MiniMax (Hailuo)</option>
           </select>
         </div>
@@ -203,6 +204,31 @@
         </div>
       </div>
 
+      <!-- MartLLM -->
+      <div class="provider-section">
+        <div class="provider-header">
+          <span class="provider-name">MartLLM</span>
+          <span class="provider-tag">Seedance / Kling / Veo / Wan</span>
+        </div>
+        <div class="settings-card">
+          <div class="setting-item setting-item-vertical">
+            <div class="setting-info">
+              <div class="setting-label">{{ t('settings.fields.martllmApiKey') }}</div>
+              <div class="setting-hint">{{ t('settings.hints.martllmApiKey') }}</div>
+            </div>
+            <div class="setting-control-full">
+              <input
+                v-model="martllmApiKeyInput"
+                type="password"
+                class="form-input"
+                :placeholder="settings.martllmApiKeyMasked || t('settings.model.apiKeyInput')"
+                autocomplete="off"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- MiniMax (Hailuo) -->
       <div class="provider-section">
         <div class="provider-header">
@@ -264,6 +290,7 @@ const falApiKeyInput = ref('')
 const klingAccessKeyInput = ref('')
 const klingSecretKeyInput = ref('')
 const runwayApiKeyInput = ref('')
+const martllmApiKeyInput = ref('')
 const minimaxApiKeyInput = ref('')
 
 const settings = reactive({
@@ -276,6 +303,7 @@ const settings = reactive({
   klingAccessKeyMasked: '',
   klingSecretKeyMasked: '',
   runwayApiKeyMasked: '',
+  martllmApiKeyMasked: '',
   minimaxApiKeyMasked: '',
   // RFC: MiniMax region 控制 image+video 共用的 API host. "global" 默认 / "cn" → api.minimaxi.com
   minimaxRegion: 'global',
@@ -297,6 +325,7 @@ async function loadSettings() {
   settings.klingAccessKeyMasked = data.klingAccessKeyMasked ?? ''
   settings.klingSecretKeyMasked = data.klingSecretKeyMasked ?? ''
   settings.runwayApiKeyMasked = data.runwayApiKeyMasked ?? ''
+  settings.martllmApiKeyMasked = data.martllmApiKeyMasked ?? ''
   settings.minimaxApiKeyMasked = data.minimaxApiKeyMasked ?? ''
   settings.minimaxRegion = data.minimaxRegion ?? 'global'
   // 清空密钥输入
@@ -305,6 +334,7 @@ async function loadSettings() {
   klingAccessKeyInput.value = ''
   klingSecretKeyInput.value = ''
   runwayApiKeyInput.value = ''
+  martllmApiKeyInput.value = ''
   minimaxApiKeyInput.value = ''
 }
 
@@ -320,6 +350,7 @@ async function onSaveSettings() {
   if (klingAccessKeyInput.value) payload.klingAccessKey = klingAccessKeyInput.value
   if (klingSecretKeyInput.value) payload.klingSecretKey = klingSecretKeyInput.value
   if (runwayApiKeyInput.value) payload.runwayApiKey = runwayApiKeyInput.value
+  if (martllmApiKeyInput.value) payload.martllmApiKey = martllmApiKeyInput.value
   if (minimaxApiKeyInput.value) payload.minimaxApiKey = minimaxApiKeyInput.value
   payload.minimaxRegion = settings.minimaxRegion
 

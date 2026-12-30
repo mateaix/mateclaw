@@ -67,7 +67,7 @@ public class SystemSettingsDTO {
     // ===== 视频生成配置 =====
     /** 是否启用视频生成能力 */
     private Boolean videoEnabled;
-    /** 首选视频 provider: auto / dashscope / zhipu-cogvideo / fal / kling */
+    /** 首选视频 provider: auto / dashscope / zhipu-cogvideo / fal / kling / runway / minimax / martllm */
     private String videoProvider;
     /** 是否启用 provider 级 fallback */
     private Boolean videoFallbackEnabled;
@@ -95,6 +95,11 @@ public class SystemSettingsDTO {
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private String runwayApiKey;
     private String runwayApiKeyMasked;
+
+    // --- MartLLM ---
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    private String martllmApiKey;
+    private String martllmApiKeyMasked;
 
     // --- MiniMax (Hailuo) ---
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
