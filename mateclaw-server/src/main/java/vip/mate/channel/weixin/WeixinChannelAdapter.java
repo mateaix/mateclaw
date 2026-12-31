@@ -39,10 +39,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   <li>基于 context_token 的消息去重和主动推送</li>
  * </ul>
  * <p>
- * 会话 ID 规则：
+ * 会话 ID 规则（与 ChannelMessageRouter.buildConversationId 写库的 id 一致）：
  * <ul>
- *   <li>私聊：weixin:{fromUserId}</li>
- *   <li>群聊：weixin:group:{groupId}</li>
+ *   <li>私聊：weixin:{channelId}:{fromUserId}</li>
+ *   <li>群聊：weixin:{channelId}:{groupId}</li>
  * </ul>
  * <p>
  * configJson 配置项：
@@ -432,13 +432,21 @@ public class WeixinChannelAdapter extends AbstractChannelAdapter {
 
         List<Map<String, Object>> itemList = (List<Map<String, Object>>) msg.getOrDefault("item_list", List.of());
         boolean mediaDownloadEnabled = getConfigBoolean("media_download_enabled", true);
-        // Inbound conversation id (see class doc): private "weixin:{user}",
-        // group "weixin:group:{group}". Downloaded media is stored under
-        // data/chat-uploads/{convId} so the /api/v1/chat/files endpoint can
-        // serve it back to the chat bubble / Web mirror.
-        String inboundConvId = !groupId.isBlank()
-                ? "weixin:group:" + groupId
-                : "weixin:" + fromUserId;
+        // Conversation id for the downloaded media. It must be the exact string the
+        // router derives downstream (ChannelMessageRouter.buildConversationId):
+        // "weixin:{channelId}:{groupId}" for groups, "weixin:{channelId}:{fromUserId}"
+        // for 1:1. The media is saved under data/chat-uploads/{convId} and that same
+        // id is stamped onto fileUrl, so /api/v1/chat/files/{convId}/{storedName}
+        // can serve it back to the chat bubble / Web mirror.
+        //
+        // An earlier divergence here ("weixin:group:{groupId}" / "weixin:{fromUserId}",
+        // no channelId segment) saved the file under a directory that belonged to no
+        // persisted conversation, so the endpoint's owner check returned 403 for every
+        // fetch and the admin conversation view rendered each inbound image as a
+        // broken icon (the model still saw it: BaseAgent reads the absolute `path`).
+        // Same fix as WeComChannelAdapter#inboundConversationId.
+        String inboundConvId = inboundConversationId(fromUserId, groupId,
+                channelEntity != null ? channelEntity.getId() : null);
 
         for (Map<String, Object> item : itemList) {
             int itemType = item.get("type") instanceof Number n ? n.intValue() : 0;
@@ -673,6 +681,31 @@ public class WeixinChannelAdapter extends AbstractChannelAdapter {
      *
      * @return the stored, type-detected file, or {@code null} on failure
      */
+    /**
+     * Conversation id for inbound media: matches the format
+     * {@code ChannelMessageRouter.buildConversationId} produces from the same
+     * (channelType, chatId, senderId) tuple. Pre-computing it here lets the
+     * media-download helper write into the right per-conversation directory
+     * <em>before</em> the {@code ChannelMessage} is built.
+     *
+     * <p>The router's identifier is {@code chatId} when present (group context)
+     * and {@code senderId} otherwise (1:1) - there is no {@code group:} infix
+     * because the router doesn't add one. This adapter passes {@code groupId}
+     * as {@code chatId} and leaves it {@code null} for 1:1, so the group branch
+     * keys on {@code groupId}.
+     */
+    private static String inboundConversationId(String fromUserId, String groupId, Long channelId) {
+        boolean isGroup = groupId != null && !groupId.isBlank();
+        String identifier = isGroup ? groupId : fromUserId;
+        // Mirror ChannelMessageRouter#buildConversationId: scope the id by channelId so the
+        // same sender on two workspaces' weixin channels never shares a conversation. channelId
+        // is the ChannelEntity primary key; a null (unreachable for a persisted channel) keeps
+        // the legacy two-segment form so nothing NPEs.
+        return channelId != null
+                ? "weixin:" + channelId + ":" + identifier
+                : "weixin:" + identifier;
+    }
+
     @SuppressWarnings("unchecked")
     private InboundMediaDownloader.DownloadedMedia downloadMediaItem(
             Map<String, Object> item, String itemKey, String filenameHint, String conversationId) {
