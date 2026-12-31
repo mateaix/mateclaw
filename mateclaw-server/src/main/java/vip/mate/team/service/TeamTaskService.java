@@ -56,6 +56,9 @@ public class TeamTaskService {
 
     public static final int MAX_RESULT_CHARS = 8000;
 
+    // V172 keeps the task reason in VARCHAR(1024). The blocker comment retains the full report.
+    private static final int MAX_REASON_CHARS = 1024;
+
     private static final int MAX_STAGED_REPLAY_RESULT_CHARS = 8000;
 
     private static final Pattern CHECKPOINT_RANGE = Pattern.compile(
@@ -412,7 +415,7 @@ public class TeamTaskService {
                 .eq(TeamTaskEntity::getId, taskId)
                 .eq(TeamTaskEntity::getStatus, TeamTaskStatus.IN_REVIEW)
                 .set(TeamTaskEntity::getStatus, TeamTaskStatus.CANCELLED)
-                .set(TeamTaskEntity::getReason, reason));
+                .set(TeamTaskEntity::getReason, truncate(reason, MAX_REASON_CHARS)));
         if (rows != 1) {
             throw new IllegalStateException("task #" + task.getTaskNumber() + " is not awaiting review");
         }
@@ -429,7 +432,7 @@ public class TeamTaskService {
                 .in(TeamTaskEntity::getStatus,
                         TeamTaskStatus.PENDING, TeamTaskStatus.IN_PROGRESS, TeamTaskStatus.STALE)
                 .set(TeamTaskEntity::getStatus, TeamTaskStatus.FAILED)
-                .set(TeamTaskEntity::getReason, reason)
+                .set(TeamTaskEntity::getReason, truncate(reason, MAX_REASON_CHARS))
                 .set(TeamTaskEntity::getLockExpiresAt, null)) == 1;
         if (failed) {
             recordEvent(task == null ? null : task.getTeamId(), taskId,
@@ -471,7 +474,7 @@ public class TeamTaskService {
                 .notIn(TeamTaskEntity::getStatus,
                         TeamTaskStatus.COMPLETED, TeamTaskStatus.FAILED, TeamTaskStatus.CANCELLED)
                 .set(TeamTaskEntity::getStatus, TeamTaskStatus.CANCELLED)
-                .set(TeamTaskEntity::getReason, reason)
+                .set(TeamTaskEntity::getReason, truncate(reason, MAX_REASON_CHARS))
                 .set(TeamTaskEntity::getLockExpiresAt, null));
         if (rows != 1) {
             throw new IllegalStateException("task #" + task.getTaskNumber() + " is already terminal");
@@ -582,7 +585,7 @@ public class TeamTaskService {
                 .set(TeamTaskEntity::getOwnerAgentId, null)
                 .set(TeamTaskEntity::getLockExpiresAt, null)
                 .set(TeamTaskEntity::getMetadata, metadata.toString())
-                .set(TeamTaskEntity::getReason, reason)) == 1;
+                .set(TeamTaskEntity::getReason, truncate(reason, MAX_REASON_CHARS))) == 1;
         if (requeued) {
             recordEvent(task.getTeamId(), taskId,
                     TeamTaskEventEntity.RETRIED, AUTHOR_SYSTEM, null, reason);
@@ -639,7 +642,7 @@ public class TeamTaskService {
                 .in(TeamTaskEntity::getStatus, TeamTaskStatus.IN_PROGRESS,
                         TeamTaskStatus.AWAITING_APPROVAL)
                 .set(TeamTaskEntity::getStatus, TeamTaskStatus.AWAITING_APPROVAL)
-                .set(TeamTaskEntity::getReason, detail)
+                .set(TeamTaskEntity::getReason, truncate(detail, MAX_REASON_CHARS))
                 .set(TeamTaskEntity::getMetadata, metadata.toString())
                 .set(TeamTaskEntity::getLockExpiresAt, null)) == 1;
         if (parked) {
@@ -703,7 +706,7 @@ public class TeamTaskService {
                 .eq(TeamTaskEntity::getId, taskId)
                 .eq(TeamTaskEntity::getStatus, TeamTaskStatus.AWAITING_APPROVAL)
                 .set(TeamTaskEntity::getStatus, TeamTaskStatus.FAILED)
-                .set(TeamTaskEntity::getReason, reason)
+                .set(TeamTaskEntity::getReason, truncate(reason, MAX_REASON_CHARS))
                 .set(TeamTaskEntity::getMetadata, metadata.toString())
                 .set(TeamTaskEntity::getLockExpiresAt, null)) == 1;
         if (denied) {
@@ -766,7 +769,7 @@ public class TeamTaskService {
                 .eq(TeamTaskEntity::getId, taskId)
                 .eq(TeamTaskEntity::getStatus, TeamTaskStatus.IN_PROGRESS)
                 .set(TeamTaskEntity::getStatus, TeamTaskStatus.AWAITING_APPROVAL)
-                .set(TeamTaskEntity::getReason, detail)
+                .set(TeamTaskEntity::getReason, truncate(detail, MAX_REASON_CHARS))
                 .set(TeamTaskEntity::getMetadata, metadata.toString())
                 .set(TeamTaskEntity::getLockExpiresAt, null)) == 1;
         if (parked) {
@@ -857,7 +860,7 @@ public class TeamTaskService {
                 .eq(TeamTaskEntity::getId, taskId)
                 .eq(TeamTaskEntity::getStatus, TeamTaskStatus.AWAITING_APPROVAL)
                 .set(TeamTaskEntity::getStatus, TeamTaskStatus.FAILED)
-                .set(TeamTaskEntity::getReason, reason)
+                .set(TeamTaskEntity::getReason, truncate(reason, MAX_REASON_CHARS))
                 .set(TeamTaskEntity::getMetadata, metadata.toString())
                 .set(TeamTaskEntity::getLockExpiresAt, null)) == 1;
         if (aborted) {
@@ -869,7 +872,10 @@ public class TeamTaskService {
     }
 
     private static String truncate(String value, int maxChars) {
-        return value.length() <= maxChars ? value : value.substring(0, maxChars);
+        if (value == null || value.length() <= maxChars) return value;
+        // H2 counts UTF-16 units. Never leave half of a supplementary character at the boundary.
+        int end = Character.isHighSurrogate(value.charAt(maxChars - 1)) ? maxChars - 1 : maxChars;
+        return value.substring(0, end);
     }
 
     /** Reopen a settled worker task for one deliberate, task-scoped follow-up turn. */
@@ -1030,8 +1036,7 @@ public class TeamTaskService {
             event.setEventType(eventType);
             event.setActorType(actorType);
             event.setActorId(actorId);
-            event.setDetail(detail == null || detail.length() <= MAX_EVENT_DETAIL_CHARS
-                    ? detail : detail.substring(0, MAX_EVENT_DETAIL_CHARS));
+            event.setDetail(truncate(detail, MAX_EVENT_DETAIL_CHARS));
             eventMapper.insert(event);
         } catch (Exception e) {
             log.warn("Team task {} timeline event '{}' not recorded: {}",

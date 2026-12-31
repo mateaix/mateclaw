@@ -332,6 +332,54 @@ class TeamWorkerOutputPersistenceTest {
     }
 
     @Test
+    void longBlockerCommitsTheFullCommentAndFailsTheTask() {
+        jdbc.update("UPDATE mate_team_task SET lock_expires_at=CURRENT_TIMESTAMP WHERE id=5");
+        String report = "缺".repeat(1500);
+        String reply = tool.team_tasks("comment", "5", null, null, null, null, null, null, null, null,
+                null, null, null, null, report, "blocker", null, null, null, null, null, null, null);
+
+        assertTrue(reply.contains("Blocker recorded"), reply);
+        var task = tasks.getTask(5L);
+        assertEquals(TeamTaskStatus.FAILED, task.getStatus());
+        assertNull(task.getLockExpiresAt());
+        assertEquals(("blocked: " + report).substring(0, 1024), task.getReason());
+        var comments = tasks.listComments(5L);
+        assertEquals(1, comments.size());
+        assertEquals(report, comments.getFirst().getContent());
+        var timeline = tasks.listEvents(5L);
+        assertEquals(List.of("blocker", "failed"), timeline.stream().map(event -> event.getEventType()).toList());
+        assertEquals(report.substring(0, 1000), timeline.getFirst().getDetail());
+        assertEquals(task.getReason().substring(0, 1000), timeline.getLast().getDetail());
+    }
+
+    @Test
+    void reasonAndTimelineBoundsNeverSplitASupplementaryCharacter() {
+        String prefix = "x".repeat(999);
+        String reason = prefix + "🧭" + "y".repeat(22) + "🧭" + "more";
+        assertTrue(tasks.failTask(5L, reason));
+        assertEquals(reason.substring(0, 1023), tasks.getTask(5L).getReason());
+        assertEquals(prefix, tasks.listEvents(5L).getFirst().getDetail());
+    }
+
+    @Test
+    void automaticRetryKeepsTheOriginalDetailOutsideTheBoundedReason() {
+        String reason = "Retry detail: " + "x".repeat(1200);
+        assertTrue(tasks.requeueUnusableResult(5L, reason));
+        var task = tasks.getTask(5L);
+        assertEquals(TeamTaskStatus.PENDING, task.getStatus());
+        assertEquals(reason.substring(0, 1024), task.getReason());
+        assertTrue(task.getMetadata().contains(reason));
+    }
+
+    @Test
+    void cancellationAcceptsTheFullReasonColumnWithoutChangingTheBoundary() {
+        String reason = "z".repeat(1024);
+        tasks.cancelTask(5L, reason);
+        assertEquals(TeamTaskStatus.CANCELLED, tasks.getTask(5L).getStatus());
+        assertEquals(reason, tasks.getTask(5L).getReason());
+    }
+
+    @Test
     void explicitOversizedCompletionIsRejectedAndFullFinalReplyRemainsRetrievable() {
         String full = "Full analysis\n" + "evidence\n".repeat(2000) + "Final verification";
         when(agents.chatWithUsage(eq(2L), anyString(), anyString())).thenAnswer(invocation -> {
