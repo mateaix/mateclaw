@@ -531,7 +531,6 @@ public class TeamTaskService {
         if (recovery != null) {
             if (!Objects.equals(task.getRunId(), recovery.runId())
                     || !recovery.revision().equals(metadata.getInt("recoveryRevision", 0))) return false;
-            if (!runService.resumeForRecovery(task.getRunId())) return false;
             metadata.set("recoveryRevision", recovery.revision() + 1);
             if (recovery.information() != null && !recovery.information().isBlank()) {
                 String previous = metadata.getStr("recoveryInformation", "");
@@ -547,11 +546,21 @@ public class TeamTaskService {
         if (resetBudget) {
             update.set(TeamTaskEntity::getReason, null).set(TeamTaskEntity::getDispatchCount, 0);
         } else {
+            // Refuse exhausted attempts before changing the run's conclusion.
+            if (task.getDispatchCount() == null || task.getDispatchCount() >= MAX_DISPATCHES) return false;
             // Keep the cap in the same conditional UPDATE as the state transition;
             // a read/check/write sequence would allow concurrent retries to race.
             update.lt(TeamTaskEntity::getDispatchCount, MAX_DISPATCHES);
         }
+        // A failed task can leave a terminal conclusion that projection won't reopen.
+        // A stale lease keeps the run active and needs no extra run lock on ordinary retries.
+        Long runId = task.getRunId();
+        boolean resumeRun = runId != null && (recovery != null || TeamTaskStatus.FAILED.equals(task.getStatus()));
+        if (resumeRun && !runService.resumeForRecovery(runId)) return false;
         boolean retried = taskMapper.update(null, update) == 1;
+        if (!retried && resumeRun) {
+            throw new IllegalStateException("Task retry lost its locked row: " + taskId);
+        }
         if (retried) {
             projectTask(taskId);
         }

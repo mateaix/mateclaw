@@ -459,7 +459,9 @@ class TeamTaskServiceTest {
         failed.setMetadata(originalMetadata);
         when(taskMapper.selectOne(any())).thenReturn(failed);
 
+        when(runService.resumeForRecovery(RUN_ID)).thenReturn(true);
         assertTrue(service.retryTask(5L));
+        verify(runService).resumeForRecovery(RUN_ID);
         ArgumentCaptor<LambdaUpdateWrapper<TeamTaskEntity>> update = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
         verify(taskMapper).update(isNull(), update.capture());
         assertFalse(update.getValue().getSqlSet().contains("metadata"));
@@ -499,6 +501,31 @@ class TeamTaskServiceTest {
         assertNull(service.settleQueueTimeout(snapshot, null));
         verify(taskMapper, never()).update(isNull(), any());
         verifyNoInteractions(eventMapper, projectionScheduler);
+    }
+
+    @Test
+    void ordinaryStaleRetryDoesNotInvalidateAnActiveRun() {
+        TeamTaskEntity stale = runTask(5L, TeamTaskStatus.STALE);
+        stale.setAssigneeAgentId(MEMBER_ID);
+        stale.setDispatchCount(1);
+        when(taskMapper.selectOne(any())).thenReturn(stale);
+        when(taskMapper.update(isNull(), any())).thenReturn(1);
+
+        assertTrue(service.retryTaskFromLead(5L));
+        verify(runService, never()).resumeForRecovery(any());
+        verify(projectionScheduler).scheduleTask(5L);
+    }
+
+    @Test
+    void refusedRunRecoveryLeavesTheFailedTaskUntouched() {
+        TeamTaskEntity failed = runTask(5L, TeamTaskStatus.FAILED);
+        failed.setAssigneeAgentId(MEMBER_ID);
+        when(taskMapper.selectOne(any())).thenReturn(failed);
+        when(runService.resumeForRecovery(RUN_ID)).thenReturn(false);
+
+        assertFalse(service.retryTask(5L));
+        verify(taskMapper, never()).update(isNull(), any());
+        verifyNoInteractions(projectionScheduler);
     }
 
     @Test
