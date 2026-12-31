@@ -90,6 +90,7 @@ class TeamWorkerOutputPersistenceTest {
     private ConversationService conversations;
     private TeamTaskService tasks;
     private TeamRunService runs;
+    private TeamRunProjector projector;
     private ApplicationEventPublisher delegationEvents;
     private TeamTasksTool tool;
     private TeamDispatchService dispatch;
@@ -145,6 +146,7 @@ class TeamWorkerOutputPersistenceTest {
                 session.getMapper(TeamTaskCommentMapper.class), session.getMapper(TeamTaskEventMapper.class),
                 teamService, mock(TeamRunProjectionScheduler.class), runService);
         runs = runService;
+        projector = new TeamRunProjector(session.getMapper(TeamRunMapper.class), session.getMapper(TeamTaskMapper.class));
         delegationEvents = mock(ApplicationEventPublisher.class);
         taskTarget.setEventPublisher(delegationEvents);
         when(teamService.isMember(10L, 3L)).thenReturn(true);
@@ -430,6 +432,63 @@ class TeamWorkerOutputPersistenceTest {
     private String retryAsLead() {
         return tool.team_tasks("retry", "5", null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null, null);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void leadRetryReopensPartialRunAndAllowsAFreshConclusion(boolean succeeds) {
+        jdbc.update("""
+                INSERT INTO mate_team_task(id,team_id,run_id,task_number,subject,status)
+                VALUES(6,10,20,6,'Prepare evidence','completed')
+                """);
+        assertTrue(tasks.failTask(5L, "Missing input"));
+        assertEquals("finalizing", projector.project(20L).status());
+        String initialEvidence = runs.requireRun(20L, 30L).getMetadata();
+        var first = runs.markFinalized(20L, 30L, "Waiting for input");
+        assertEquals("partial", first.getStatus());
+
+        assertTrue(retryAsLead().startsWith("✓"));
+
+        var reopened = runs.requireRun(20L, 30L);
+        assertEquals("running", reopened.getStatus());
+        assertNull(reopened.getFinalSummary());
+        assertNull(reopened.getCompletedAt());
+        assertEquals(1, tasks.getTask(5L).getDispatchCount());
+        assertTrue(tasks.assignTask(5L, 2L));
+        assertTrue(tasks.tryAcquireDispatch(5L));
+        if (succeeds) {
+            tasks.completeTask(5L, 2L, "Input verified");
+        } else {
+            assertTrue(tasks.failTask(5L, "Invalid input"));
+        }
+        assertEquals("finalizing", projector.project(20L).status());
+        assertThrows(IllegalStateException.class, () -> runs.markFinalized(
+                20L, 30L, "Stale conclusion", "synthesized", null, initialEvidence));
+        String summary = succeeds ? "Both checks passed" : "Input was invalid";
+        var updated = runs.markFinalized(20L, 30L, summary);
+        assertEquals(succeeds ? "completed" : "partial", updated.getStatus());
+        assertEquals(summary, updated.getFinalSummary());
+    }
+
+    @Test
+    void exhaustedLeadRetryPreservesTheConclusionUntilAHumanRetries() {
+        jdbc.update("UPDATE mate_team_task SET status='failed', dispatch_count=3 WHERE id=5");
+        projector.project(20L);
+        var failed = runs.markFinalized(20L, 30L, "Attempts exhausted");
+        assertEquals("failed", failed.getStatus());
+
+        assertTrue(retryAsLead().startsWith("Error:"));
+        var unchanged = runs.requireRun(20L, 30L);
+        assertEquals("failed", unchanged.getStatus());
+        assertEquals(failed.getMetadata(), unchanged.getMetadata());
+        assertEquals("Attempts exhausted", unchanged.getFinalSummary());
+
+        assertTrue(tasks.retryTask(5L));
+        assertEquals(0, tasks.getTask(5L).getDispatchCount());
+        var reopened = runs.requireRun(20L, 30L);
+        assertEquals("running", reopened.getStatus());
+        assertNull(reopened.getFinalSummary());
+        assertNull(reopened.getCompletedAt());
     }
 
     @Test
