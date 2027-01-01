@@ -239,6 +239,18 @@ export const mcpCatalog: McpCatalogEntry[] = [
     },
   },
   {
+    key: 'claude-mem',
+    name: 'Claude-Mem',
+    description: 'Persistent cross-session coding memory with progressive search and timelines',
+    docsUrl: 'https://cmem.ai/docs/claude',
+    iconKey: 'claude_mem',
+    config: {
+      transport: 'stdio',
+      command: 'npx',
+      argsJson: JSON.stringify(['-y', 'claude-mem@17.18.1', 'mcp']),
+    },
+  },
+  {
     key: 'exa',
     name: 'Exa',
     description: 'Web search and code context retrieval powered by Exa AI',
