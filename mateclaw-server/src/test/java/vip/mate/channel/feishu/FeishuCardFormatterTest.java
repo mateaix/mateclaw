@@ -1,5 +1,8 @@
 package vip.mate.channel.feishu;
 
+import java.util.List;
+import java.util.Map;
+
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -269,5 +272,39 @@ class FeishuCardFormatterTest {
         // 原始数组 [1,2,3] 不是有效 JSON，但 JSON 对象 {"ok":true} 是
         String md = "示例：\n```\n[1,2,3]\n```\n\n结果：\n```json\n{\"ok\":true,\"count\":5}\n```";
         assertEquals(JSON, FeishuCardFormatter.detect(md));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void render_markdownWithNonRenderableJsonBlockFirst_rendersLaterValidBlock() {
+        String withEmptyArray = "Empty:\n```json\n[]\n```\n\nResult:\n```json\n{\"ok\":true,\"count\":5}\n```";
+        assertEquals(JSON, FeishuCardFormatter.detect(withEmptyArray));
+        var emptyArrayCard = FeishuCardFormatter.render(withEmptyArray, JSON);
+        var emptyArrayBody = (Map<String, Object>) emptyArrayCard.get("body");
+        var emptyArrayElems = (List<Map<String, Object>>) emptyArrayBody.get("elements");
+        assertEquals(2, emptyArrayElems.size());
+        assertEquals("column_set", emptyArrayElems.get(0).get("tag"));
+
+        String withPrimitiveArray = "Sample:\n```\n[1,2,3]\n```\n\nResult:\n```json\n{\"ok\":true,\"count\":5}\n```";
+        assertEquals(JSON, FeishuCardFormatter.detect(withPrimitiveArray));
+        var primCard = FeishuCardFormatter.render(withPrimitiveArray, JSON);
+        var primBody = (Map<String, Object>) primCard.get("body");
+        var primElems = (List<Map<String, Object>>) primBody.get("elements");
+        assertEquals(2, primElems.size());
+        assertEquals("column_set", primElems.get(0).get("tag"));
+
+        String withEmptyObject = "Empty:\n```json\n{}\n```\n\nResult:\n```json\n{\"ok\":true,\"count\":5}\n```";
+        assertEquals(JSON, FeishuCardFormatter.detect(withEmptyObject));
+        var emptyObjCard = FeishuCardFormatter.render(withEmptyObject, JSON);
+        var emptyObjBody = (Map<String, Object>) emptyObjCard.get("body");
+        var emptyObjElems = (List<Map<String, Object>>) emptyObjBody.get("elements");
+        assertEquals(2, emptyObjElems.size());
+        assertEquals("column_set", emptyObjElems.get(0).get("tag"));
+
+        // Top-level empty/primitive JSON falls back to long text instead of throwing NPE.
+        var fallbackCard = FeishuCardFormatter.render("[]", JSON);
+        var fallbackBody = (Map<String, Object>) fallbackCard.get("body");
+        var fallbackElems = (List<Map<String, Object>>) fallbackBody.get("elements");
+        assertEquals("div", fallbackElems.get(0).get("tag"));
     }
 }
