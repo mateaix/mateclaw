@@ -30,8 +30,7 @@ final class FeishuCardFormatter {
         if ((s.startsWith("{") || s.startsWith("[")) && s.length() <= JSON_MAX_LEN) {
             try {
                 JsonNode node = MAPPER.readTree(s);
-                if (node.isObject() && !node.isEmpty()) return ContentFormat.JSON;
-                if (node.isArray() && node.size() > 0 && node.get(0).isObject()) return ContentFormat.JSON;
+                if (isRenderableObject(node) || isRenderableObjectArray(node)) return ContentFormat.JSON;
             } catch (Exception ignored) {}
         }
 
@@ -42,8 +41,7 @@ final class FeishuCardFormatter {
                 if (extracted.length() <= JSON_MAX_LEN) {
                     try {
                         JsonNode node = MAPPER.readTree(extracted);
-                        if (node.isObject() && !node.isEmpty()) return ContentFormat.JSON;
-                        if (node.isArray() && node.size() > 0 && node.get(0).isObject()) return ContentFormat.JSON;
+                        if (isRenderableObject(node) || isRenderableObjectArray(node)) return ContentFormat.JSON;
                     } catch (Exception ignored) {}
                 }
             }
@@ -114,11 +112,19 @@ final class FeishuCardFormatter {
         );
     }
 
+    private static boolean isRenderableObject(JsonNode node) {
+        return node != null && node.isObject() && !node.isEmpty();
+    }
+
+    private static boolean isRenderableObjectArray(JsonNode node) {
+        return node != null && node.isArray() && !node.isEmpty() && node.get(0).isObject();
+    }
+
     private static Map<String, Object> renderJson(String content) {
         try {
             JsonNode node = MAPPER.readTree(content);
-            if (node.isObject()) return renderJsonObject(node);
-            if (node.isArray())  return renderJsonArray(node);
+            if (isRenderableObject(node)) return renderJsonObject(node);
+            if (isRenderableObjectArray(node)) return renderJsonArray(node);
         } catch (Exception ignored) {}
 
         Matcher rm = JSON_CODE_BLOCK.matcher(content);
@@ -126,8 +132,8 @@ final class FeishuCardFormatter {
             String extracted = rm.group(1).strip();
             try {
                 JsonNode node = MAPPER.readTree(extracted);
-                if (node.isObject()) return renderJsonObject(node);
-                if (node.isArray())  return renderJsonArray(node);
+                if (isRenderableObject(node)) return renderJsonObject(node);
+                if (isRenderableObjectArray(node)) return renderJsonArray(node);
             } catch (Exception ignored) {}
         }
         return renderLongText(content);
